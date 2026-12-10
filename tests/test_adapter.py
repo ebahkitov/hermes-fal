@@ -98,6 +98,10 @@ class AdapterTests(unittest.TestCase):
         self.adapter = importlib.util.module_from_spec(spec)
         sys.modules[name] = self.adapter
         spec.loader.exec_module(self.adapter)
+        self.discovery = Mock()
+        self.discovery.snapshot.return_value={'enabled_ids':['google/nano-banana-3']}
+        self.enterContext(patch.object(self.adapter,'catalog_service',return_value=self.discovery))
+        self.enterContext(patch.object(self.adapter,'price_preview',return_value=None))
         self.context_api = context
         self.ctx = CaptureContext()
         self.adapter.register(self.ctx)
@@ -108,10 +112,10 @@ class AdapterTests(unittest.TestCase):
     def generation(self, args):
         return json.loads(self.ctx.tools['fal_safe_generate']['handler'](args))
 
-    def test_native_registration_and_prompt_only_schema(self):
+    def test_native_registration_and_bounded_request_schema(self):
         self.assertEqual(set(self.ctx.tools), {'fal_safe_generate', 'fal_safe_status'})
         self.assertEqual(set(self.ctx.rpcs), {
-            'settings.get', 'settings.set', 'settings.reset', 'settings.revoke'})
+            'settings.get', 'settings.set', 'settings.reset', 'settings.revoke','settings.preview','catalog.get','catalog.set','billing.get'})
         self.assertEqual(len(self.ctx.providers), 1)
         self.assertEqual(self.ctx.providers[0].name, 'fal-safe')
         self.assertEqual(len(self.ctx.skills), 1)
@@ -123,7 +127,7 @@ class AdapterTests(unittest.TestCase):
         self.assertEqual(entry['toolset'], 'fal_safe')
         self.assertEqual(entry['requires_env'], ['FAL_KEY'])
         schema = entry['schema']['parameters']
-        self.assertEqual(set(schema['properties']), {'prompt'})
+        self.assertEqual(set(schema['properties']), {'prompt', 'requested_resolution','reference_images','mask_image'})
         self.assertEqual(schema['required'], ['prompt'])
         self.assertIs(schema['additionalProperties'], False)
         self.assertEqual(schema['properties']['prompt']['maxLength'], 4000)
@@ -210,10 +214,53 @@ class AdapterTests(unittest.TestCase):
         preferences.effective.assert_called_once_with('chat-authoritative')
         make_engine.assert_called_once_with('chat-authoritative')
         engine.generate.assert_called_once_with('fixture teapot', settings=saved,
-                                                request_token='native-tool-call-id')
+                                                request_token='native-tool-call-id', requested_resolution=None)
         self.assertTrue(result['success'])
         self.assertIn('display_hint', result)
         self.assertNotIn(FIXTURE_KEY, json.dumps(result))
+
+    def test_explicit_user_resolution_reaches_bounded_engine(self):
+        engine = Mock()
+        engine.generate.return_value = {'success': False, 'error_type': 'unsupported_requested_resolution'}
+        with patch.object(self.adapter, 'make_engine', return_value=engine):
+            self.generation({'prompt': 'teapot', 'requested_resolution': 8192})
+        self.assertEqual(engine.generate.call_args.kwargs['requested_resolution'], 8192)
+
+    def test_draft_price_preview_uses_unsaved_values_without_mutating_chat(self):
+        before=self.ctx.rpcs['settings.get']({},session_id='chat-preview')['settings']
+        values={**before,'model':'fal-ai/flux-2/klein/9b','resolution':1024,'num_images':4}
+        with patch.object(self.adapter,'price_preview',return_value={'estimated_usd':.048,'currency':'USD'}) as price:
+            result=self.ctx.rpcs['settings.preview']({'values':values},session_id='chat-preview')
+        self.assertEqual(result['session_id'],'chat-preview')
+        self.assertEqual(result['price_preview']['estimated_usd'],.048)
+        price.assert_called_once_with(values)
+        self.assertEqual(self.ctx.rpcs['settings.get']({},session_id='chat-preview')['settings'],before)
+        self.assertEqual(self.ctx.writes,[])
+
+    def test_billing_uses_separate_optional_key_without_inference_key_fallback(self):
+        self.secret.side_effect=lambda name:None if name=='FAL_BILLING_KEY' else FIXTURE_KEY
+        result=self.ctx.rpcs['billing.get']({},session_id='chat-billing')
+        self.assertEqual(result['status'],'not_configured')
+        self.assertIsNone(result['cost_total'])
+        self.assertIs(result['billing_key_configured'],False)
+        self.assertNotIn(FIXTURE_KEY,json.dumps(result))
+
+    def test_billing_request_ids_and_dates_are_scoped_to_authoritative_chat(self):
+        import time
+        import importlib
+        billing=importlib.import_module(self.adapter.__name__+'.billing')
+        journal=self.adapter.Journal(self.adapter.data_directory())
+        with journal.connect() as db:
+            for name,session in [('mine','chat-billing'),('other','chat-other')]:
+                db.execute('INSERT INTO jobs VALUES (?,?)',(name,json.dumps({'request_id':name,'session':session,'created_at':time.time()-10})))
+        client=Mock();client.read.return_value={'status':'ok','cost_total':'.05'}
+        with patch.object(billing,'BillingClient',return_value=client) as factory:
+            result=self.ctx.rpcs['billing.get']({},session_id='chat-billing')
+        self.assertEqual(client.read.call_args.args[0],['mine'])
+        self.assertIsInstance(client.read.call_args.args[1],str)
+        self.assertIsInstance(client.read.call_args.args[2],str)
+        self.assertEqual(result['status'],'ok')
+        self.assertNotIn(FIXTURE_KEY,json.dumps(result))
 
     def test_make_engine_uses_scoped_secret_and_nonremembered_native_consent(self):
         with patch.object(self.adapter, 'Client') as client, \

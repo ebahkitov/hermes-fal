@@ -11,13 +11,20 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-from .pricing import preflight
-from .catalog import DEFAULT_SETTINGS, MODEL_BY_ID, dimensions, normalize_settings
+from .pricing import preflight, input_estimate, PreflightError
+from .catalog import DEFAULT_SETTINGS, MODEL_BY_ID, dimensions, normalize_settings, resolve_settings
+from .multimodal import prepare_generation
+from .media import image_dimensions
 
 MODEL = 'fal-ai/flux-2/klein/9b'
 SIZES = {'square': (1024, 1024), 'landscape': (1152, 768), 'portrait': (768, 1152)}
 MAX_ESTIMATE_USD = 0.02
 QUEUE = 'https://queue.fal.run/'
+
+
+def supported_endpoints():
+    return {endpoint for row in MODEL_BY_ID.values()
+            for endpoint in (row['id'], row.get('edit_endpoint')) if endpoint}
 
 
 class SafeError(Exception):
@@ -30,12 +37,12 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 
 
 def queue_urls(request_id, status_url, response_url, model=MODEL):
-    if model not in MODEL_BY_ID:
+    if model not in supported_endpoints():
         raise SafeError('unsupported_model')
     if not isinstance(request_id, str) or not re.fullmatch(r'[a-zA-Z0-9_-]{1,128}', request_id):
         raise SafeError('invalid_queue_receipt')
     roots = [QUEUE + prefix + '/requests/' + request_id
-             for prefix in ('fal-ai/flux-2', model)]
+             for prefix in {model, '/'.join(model.split('/')[:2])}]
     if response_url not in roots or status_url != response_url + '/status':
         raise SafeError('untrusted_queue_url')
     return status_url, response_url
@@ -58,14 +65,23 @@ class Client:
         self.key = key
 
     def quote(self, payload, model=MODEL, max_estimate_usd=MAX_ESTIMATE_USD):
-        if model not in MODEL_BY_ID:
+        if model not in supported_endpoints():
             raise SafeError('unsupported_model')
+        self.validate_request(payload, model)
         result = preflight(model, self.key)
         if not result.get('ok') or len(result.get('prices', [])) != 1:
             raise SafeError('pricing_or_model_unavailable')
         row = result['prices'][0]
-        if row['currency'] != 'USD' or row['unit'] != 'megapixels':
+        if row['currency'] != 'USD':
             raise SafeError('unsupported_billing_unit')
+        if row['unit'] != 'megapixels':
+            try:
+                quote = input_estimate(model, self.key, payload)
+            except PreflightError as error:
+                raise SafeError(str(error)) from None
+            if quote['planning_usd'] > max_estimate_usd:
+                raise SafeError('estimate_exceeds_local_limit')
+            return quote
         size = payload['image_size']
         # Round UP to whole MP; conservative planning value, not a FAL billing cap.
         units = math.ceil(size['width'] * size['height'] / 1_000_000) * payload.get('num_images', 1)
@@ -73,7 +89,14 @@ class Client:
         if estimate > max_estimate_usd:
             raise SafeError('estimate_exceeds_local_limit')
         return {'unit_price': row['unit_price'], 'unit': row['unit'], 'currency': 'USD',
-                'estimated_usd': estimate, 'rounded_megapixels': units}
+                'estimated_usd': estimate, 'planning_usd':estimate, 'rounded_megapixels': units}
+
+    def validate_request(self,payload,model):
+        from .contracts import load_live_contract, validate_request_values
+        try:
+            validate_request_values(payload,load_live_contract(model))
+        except Exception:
+            raise SafeError('provider_contract_changed_or_unavailable') from None
 
     def request(self, method, url, payload=None):
         # Keyed requests can go only to this queue origin; redirects are never followed.
@@ -82,10 +105,16 @@ class Client:
                 or parsed.query or parsed.fragment or '/..' in parsed.path):
             raise SafeError('untrusted_queue_url')
         if method == 'POST':
-            if url not in {QUEUE + model for model in MODEL_BY_ID}:
+            if url not in {QUEUE + model for model in supported_endpoints()}:
                 raise SafeError('unsupported_submit_url')
-        elif method != 'GET' or not parsed.path.startswith('/fal-ai/flux-2/'):
-            raise SafeError('unsupported_request')
+        else:
+            roots = {prefix for model in supported_endpoints()
+                     for prefix in (model, '/'.join(model.split('/')[:2]))}
+            allowed = any(re.fullmatch('/' + re.escape(root) +
+                                      r'/requests/[a-zA-Z0-9_-]{1,128}(?:/status)?', parsed.path)
+                          for root in roots)
+            if method != 'GET' or not allowed:
+                raise SafeError('unsupported_request')
         body = json.dumps(payload).encode() if payload is not None else None
         req = urllib.request.Request(url, data=body, method=method, headers={
             'Authorization': 'Key ' + self.key, 'Content-Type': 'application/json',
@@ -193,7 +222,8 @@ class Engine:
         self.clock, self.sleep = clock, sleep
 
     def generate(self, prompt, aspect_ratio=None, *, model=None, settings=None, request_token=None,
-                 image_url=None, reference_image_urls=None, **kwargs):
+                 requested_resolution=None,
+                 images=None, mask=None, image_url=None, reference_image_urls=None, **kwargs):
         if image_url or reference_image_urls:
             return failure('editing_not_supported')
         if kwargs.get('upscale'):
@@ -210,18 +240,31 @@ class Engine:
                 effective['model'] = model
             if aspect_ratio is not None:
                 effective['aspect_ratio'] = aspect_ratio
-            settings = normalize_settings(effective)
+            # Size explicitly present in an image request must never be silently reduced.
+            # This also catches common 8K/4K prompt tokens if an agent omitted the field.
+            hints = {int(number) * 1024 for number in re.findall(r'(?<!\w)([248])\s*[kк](?!\w)', prompt, re.I)}
+            explicit = re.findall(r'(?<!\d)(\d{3,5})\s*[xх×]\s*(\d{3,5})(?!\d)', prompt, re.I)
+            if explicit:
+                hints.update(max(int(w), int(h)) for w, h in explicit)
+            if hints:
+                if len(hints) != 1:
+                    raise ValueError('ambiguous_requested_resolution')
+                prompt_resolution = next(iter(hints))
+                if requested_resolution is not None and requested_resolution != prompt_resolution:
+                    raise ValueError('requested_resolution_conflicts_with_prompt')
+                requested_resolution = prompt_resolution
+            prepared = prepare_generation(effective, prompt.strip(), images, mask, requested_resolution)
+            settings = prepared['settings']
+            width, height = prepared['width'], prepared['height']
+            if explicit and any((int(w), int(h)) != (width, height) for w, h in explicit):
+                raise ValueError('requested_dimensions_conflict_with_saved_aspect_ratio')
         except (ValueError, TypeError) as error:
             return failure(str(error) if isinstance(error, ValueError) else 'invalid_settings',
                            inference_submitted=False)
-        model, aspect_ratio = settings['model'], settings['aspect_ratio']
-        width, height = dimensions(settings)
+        model, aspect_ratio = prepared['model'], settings['aspect_ratio']
         count = settings['num_images']
-        steps = MODEL_BY_ID[model]['quality_steps'][settings['quality']]
-        payload = {'prompt': prompt.strip(), 'image_size': {'width': width, 'height': height},
-                   'num_images': count, 'enable_safety_checker': True,
-                   'output_format': settings['output_format'],
-                   'num_inference_steps': steps, 'sync_mode': False}
+        steps = prepared['steps']
+        payload = {**prepared['payload'], 'sync_mode': False}
         if request_token is not None and (not isinstance(request_token, str) or not request_token or len(request_token) > 512):
             return failure('invalid_request_token', inference_submitted=False)
         identity = ['tool_call', self.session, request_token] if request_token is not None else [self.session, model, payload]
@@ -244,15 +287,24 @@ class Engine:
             return failure(str(error), inference_submitted=False)
         profile = {'model': model, 'steps': steps, 'quality': settings['quality'],
                    'width': width, 'height': height, 'num_images': count,
-                   'output_format': settings['output_format'], 'quote': quote,
+                   'resolution': settings['resolution'], 'aspect_ratio': aspect_ratio,
+                   'reference_count':len(images or []), 'mask':bool(mask),
+                   'safety_policy':prepared['safety_policy'],
+                   'output_format': settings['output_format'],
+                   'tariff':{key:quote.get(key) for key in ('currency','unit','unit_price','tariff_signature')},
                    'max_estimate_usd': settings['max_estimate_usd']}
         profile_hash = hashlib.sha256(json.dumps(profile, sort_keys=True).encode()).hexdigest()
         previous_profile, revision = self.journal.consent_state(self.session)
+        size_label = (f'{width}×{height}' if width and height else
+                      ('0.5K' if settings['resolution']==512 else f'{settings["resolution"]//1024}K')+' (уровень площади)')
+        price_label = (f'{quote["unit_price"]} USD/MP; {quote["rounded_megapixels"]} MP с округлением вверх'
+                       if quote.get('unit')=='megapixels' else
+                       f'Расчёт FAL по входным данным; резерв 2×: {quote.get("planning_usd")} USD')
         notice = (f'FAL: {count} шт.; оценка {quote["estimated_usd"]} USD за запрос.\n'
-                  f'{width}×{height}, {settings["output_format"].upper()}; фильтр ВКЛЮЧЁН; без апскейла.\n'
-                  f'Модель: {model}; качество: {settings["quality"]}, {steps} шагов.\n'
-                  f'Цена: {quote["unit_price"]} USD/MP; консервативная оценка '
-                  f'{quote["estimated_usd"]} USD ({quote["rounded_megapixels"]} MP с округлением вверх).\n'
+                  f'{size_label}, {settings["output_format"].upper()}; фильтр ВКЛЮЧЁН; без апскейла.\n'
+                  f'Модель: {model}; качество: {settings["quality"]}'+(f', {steps} шагов' if steps else '')+'.\n'
+                  f'Референсов: {len(images or [])}; маска: {"да" if mask else "нет"}.\n'
+                  f'Цена: {price_label}. Порог за запрос: {settings["max_estimate_usd"]} USD.\n'
                   'Это оценка по текущему тарифу, не жёсткий лимит биллинга FAL. '
                   'Разрешить эту и следующие запрошенные вами генерации В ЭТОМ ЧАТЕ без повторного '
                   'подтверждения при тех же модели, качестве, размере, количестве, формате и тарифе? '
@@ -272,7 +324,9 @@ class Engine:
             return failure('settings_changed_request_new_confirmation', inference_submitted=False)
         record = {'state': 'SUBMITTING', 'model': model, 'aspect_ratio': aspect_ratio,
                   'quote': quote, 'safety_checker': True, 'created_at': time.time(),
-                  'payload_hash': payload_hash, 'requested_size': payload['image_size'],
+                  'payload_hash': payload_hash, 'requested_size': {'width':width,'height':height},
+                  'safety_policy':prepared['safety_policy'], 'requires_nsfw_flags':prepared['requires_nsfw_flags'],
+                  'reference_count':len(images or []),
                   'num_images': count, 'settings': settings, 'session': self.session,
                   'consent_profile': profile_hash, 'consent_revision': revision}
         # Durable reservation before POST; concurrent retries cannot both submit.
@@ -304,12 +358,14 @@ class Engine:
         record = self.journal.get(job_id)
         if not record:
             return failure('job_not_found')
+        if not record.get('session') or record['session'] != self.session:
+            return failure('job_not_found_in_this_chat', inference_submitted=False)
         if record['state'] == 'COMPLETED':
             return record['result']
         if record['state'] in ('SUBMITTING', 'SUBMISSION_UNKNOWN'):
             return failure('submission_unknown_do_not_resubmit', job_id=job_id,
                            inference_submitted='unknown')
-        if record['state'] == 'FAILED':
+        if record['state'] == 'FAILED' and record.get('error') != 'missing_image_dimensions':
             return failure(record.get('error', 'generation_failed'), job_id=job_id,
                            request_id=record.get('request_id'), inference_submitted=True)
         end = self.clock() + wait_seconds
@@ -321,27 +377,34 @@ class Engine:
                     result = self.client.request('GET', response_url)
                     images, flags = result.get('images'), result.get('has_nsfw_concepts')
                     count = record.get('num_images', 1)
-                    if (result.get('error') or not isinstance(flags, list) or len(flags) != count
-                            or any(type(flag) is not bool for flag in flags)):
+                    needs_flags = record.get('requires_nsfw_flags', True)
+                    if (result.get('error') or ((needs_flags or flags is not None)
+                            and (not isinstance(flags, list) or len(flags) != count
+                                 or any(type(flag) is not bool for flag in flags)))):
                         raise SafeError('invalid_or_failed_generation_result')
-                    if any(flags):
+                    if flags and any(flags):
                         raise SafeError('content_blocked_by_safety_checker')
                     if (not isinstance(images, list) or len(images) != count
                             or any(not isinstance(image, dict) or not media_url(image.get('url')) for image in images)):
                         raise SafeError('invalid_image_result')
+                    for item in images:
+                        if any(type(item.get(k)) is not int or item[k] <= 0 for k in ('width','height')):
+                            try:
+                                item['width'],item['height']=image_dimensions(item['url'])
+                            except Exception:
+                                raise SafeError('missing_image_dimensions') from None
                     image = images[0]
-                    if any(type(item.get(k)) is not int or item[k] <= 0
-                           for item in images for k in ('width', 'height')):
-                        raise SafeError('missing_image_dimensions')
                     clean_images = [{k: item[k] for k in ('url', 'width', 'height')} for item in images]
                     response = {'success': True, 'image': image['url'], 'images': clean_images, 'model': record['model'],
                                 'provider': 'fal-safe', 'aspect_ratio': record['aspect_ratio'],
-                                'modality': 'text', 'request_id': record['request_id'], 'job_id': job_id,
+                                'modality': 'edit' if record.get('reference_count') else 'text', 'request_id': record['request_id'], 'job_id': job_id,
                                 'safety_checker': True, 'has_nsfw_concepts': flags,
+                                'safety_policy':record.get('safety_policy','enable_safety_checker_true'),
                                 'width': image['width'], 'height': image['height'],
                                 'requested_size': record['requested_size'],
-                                'size_matches_request': all(item[k] == record['requested_size'][k]
-                                                            for item in images for k in ('width', 'height')),
+                                'size_matches_request': (all(item[k] == record['requested_size'][k]
+                                                            for item in images for k in ('width', 'height'))
+                                     if all(record['requested_size'].get(k) is not None for k in ('width','height')) else None),
                                 'estimated_cost': record['quote'], 'actual_cost': None,
                                 'cost_consent': 'chat_profile', 'upscaled': False}
                     record.update(state='COMPLETED', result=response)

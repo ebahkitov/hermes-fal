@@ -15,6 +15,18 @@ sys.modules[package.__name__] = package
 core = importlib.import_module('fal_safe_test.core')
 
 
+LEGACY_SETTINGS = dict(model='fal-ai/flux-2/klein/9b', quality='fast', resolution=512,
+                       aspect_ratio='square', num_images=1, output_format='png', max_estimate_usd=.02)
+
+
+class LegacyEngine(core.Engine):
+    """Existing consent/retry tests target an explicit unchanged diffusion profile."""
+    def generate(self, *args, settings=None, **kwargs):
+        if settings is None or isinstance(settings,dict):
+            settings={**LEGACY_SETTINGS,**(settings or {})}
+        return super().generate(*args,settings=settings,**kwargs)
+
+
 class FakeClient:
     def __init__(self):
         self.calls = []
@@ -30,12 +42,14 @@ class FakeClient:
         self.url = 'https://v3b.fal.media/files/example.png'
         self.unit_price = 0.006
         self.latest_payload = None
+        self.latest_model = None
 
     def quote(self, payload, model=core.MODEL, max_estimate_usd=0.02):
         self.quotes += 1
         if self.quote_error:
             raise core.SafeError('pricing_or_model_unavailable')
-        units = math.ceil(payload['image_size']['width'] * payload['image_size']['height'] / 1_000_000) * payload.get('num_images', 1)
+        size = payload.get('image_size', {'width':1024,'height':1024})
+        units = math.ceil(size['width'] * size['height'] / 1_000_000) * payload.get('num_images', 1)
         price = self.unit_price * (1.5 if self.price_changed and self.quotes > 1 else 1)
         estimate = round(units * price, 8)
         if estimate > max_estimate_usd:
@@ -47,18 +61,20 @@ class FakeClient:
         self.calls.append((method, url, payload))
         if method == 'POST':
             self.latest_payload = payload
+            self.latest_model = url.removeprefix(core.QUEUE)
             if self.submit_error:
                 raise core.SafeError('queue_network_error')
             base = 'https://attacker.example/' if self.bad_receipt else core.QUEUE
+            endpoint = url.removeprefix(core.QUEUE)
             return {'request_id': 'test-123',
-                    'status_url': base + 'fal-ai/flux-2/requests/test-123/status',
-                    'response_url': base + 'fal-ai/flux-2/requests/test-123'}
+                    'status_url': base + endpoint + '/requests/test-123/status',
+                    'response_url': base + endpoint + '/requests/test-123'}
         if url.endswith('/status'):
             return {'status': 'IN_QUEUE' if self.pending else 'COMPLETED'}
         if self.result_error:
             return {'error': 'upstream error'}
         count = self.latest_payload.get('num_images', 1)
-        size = self.latest_payload['image_size']
+        size = self.latest_payload.get('image_size',{'width':1024,'height':1024})
         flags = [False] * count if self.auto_flags and self.flags == [False] else self.flags
         return {'images': [{'url': self.url, **size} for _ in range(count)],
                 'has_nsfw_concepts': flags}
@@ -76,15 +92,15 @@ class Tests(unittest.TestCase):
         def consent(notice):
             self.notices.append(notice)
             return choice
-        return core.Engine(self.client, self.journal, consent, session)
+        return LegacyEngine(self.client, self.journal, consent, session)
 
     def test_denial_timeout_no_submit(self):
         for choice in ('decline', 'cancel', None):
             result = self.engine(choice).generate('a blue teapot', 'square')
             self.assertEqual(result['error_type'], 'cost_consent_declined')
         self.assertEqual(self.client.calls, [])
-        self.assertIn('0.012 USD', self.notices[0])
-        self.assertIn('0.012 USD', self.notices[0].splitlines()[0])
+        self.assertIn('0.006 USD', self.notices[0])
+        self.assertIn('0.006 USD', self.notices[0].splitlines()[0])
 
     def test_filter_fixed_single_no_upscale_and_reuse(self):
         engine = self.engine()
@@ -95,7 +111,7 @@ class Tests(unittest.TestCase):
         self.assertIs(post['enable_safety_checker'], True)
         self.assertEqual(post['num_images'], 1)
         self.assertEqual(post['num_inference_steps'], 4)
-        self.assertEqual(post['image_size'], {'width': 1024, 'height': 1024})
+        self.assertEqual(post['image_size'], {'width': 512, 'height': 512})
         self.assertNotIn('upscale', post)
         self.assertEqual(engine.generate('a blue teapot', 'square'), first)
         self.assertEqual(len([c for c in self.client.calls if c[0] == 'POST']), 1)
@@ -117,8 +133,16 @@ class Tests(unittest.TestCase):
         self.assertEqual(first['error_type'], 'submission_unknown_do_not_resubmit')
         self.journal = core.Journal(self.temp.name)
         second = self.engine(session='new-session').generate('teapot')
-        self.assertEqual(second['job_id'], first['job_id'])
+        self.assertFalse(second['success'])
+        self.assertEqual(second['error_type'],'job_not_found_in_this_chat')
+        self.assertNotIn('job_id',second)
+        self.assertFalse(second.get('image'))
+        self.assertNotIn('request_id',second)
+        original = self.engine().generate('teapot')
+        self.assertEqual(original['job_id'], first['job_id'])
+        self.assertEqual(original['error_type'],'submission_unknown_do_not_resubmit')
         self.assertEqual(len(self.client.calls), 1)
+        self.assertEqual(len([call for call in self.client.calls if call[0]=='POST']),1)
         self.assertEqual(len(self.notices), 1)
 
     def test_pending_recover_get_only(self):
@@ -176,7 +200,7 @@ class Tests(unittest.TestCase):
         client = core.Client('fake-test-key')
         payload = {'image_size': {'width': 1024, 'height': 1024}}
         data = {'ok': True, 'prices': [{'unit_price': 0.006, 'unit': 'megapixels', 'currency': 'USD'}]}
-        with patch.object(core, 'preflight', return_value=data):
+        with patch.object(client, 'validate_request', return_value=None), patch.object(core, 'preflight', return_value=data):
             self.assertEqual(client.quote(payload)['estimated_usd'], 0.012)
             data['prices'][0]['unit_price'] = 1
             with self.assertRaises(core.SafeError):
@@ -242,7 +266,9 @@ class Tests(unittest.TestCase):
         self.assertEqual(len([c for c in self.client.calls if c[0] == 'POST']), 2)
 
     def test_multi_images_and_filter_true_for_every_model(self):
-        for index, model in enumerate(core.MODEL_BY_ID):
+        models = [row['id'] for row in core.MODEL_BY_ID.values() if row['family']=='diffusion']
+        self.assertEqual(len(models),8)
+        for index, model in enumerate(models):
             response = self.engine().generate('set ' + str(index),
                 settings={'model': model, 'num_images': 3, 'quality': 'high', 'max_estimate_usd': 1},
                 request_token='set-' + str(index))
@@ -311,11 +337,69 @@ class Tests(unittest.TestCase):
         client = core.Client('fake-test-key')
         payload = {'image_size': {'width': 1024, 'height': 1024}, 'num_images': 3}
         data = {'ok': True, 'prices': [{'unit_price': 0.011, 'unit': 'megapixels', 'currency': 'USD'}]}
-        with patch.object(core, 'preflight', return_value=data) as lookup:
+        with patch.object(client, 'validate_request', return_value=None) as validate, patch.object(core, 'preflight', return_value=data) as lookup:
             quote = client.quote(payload, model='fal-ai/flux-2/klein/9b/base', max_estimate_usd=1)
         lookup.assert_called_once_with('fal-ai/flux-2/klein/9b/base', 'fake-test-key')
+        validate.assert_called_once_with(payload,'fal-ai/flux-2/klein/9b/base')
         self.assertEqual(quote['rounded_megapixels'], 6)
         self.assertEqual(quote['estimated_usd'], 0.066)
+
+
+class MultimodalEngineTests(unittest.TestCase):
+    def setUp(self):
+        temp=tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.client=FakeClient()
+        self.client.flags=None  # These contracts do not promise per-output NSFW flags.
+        self.notices=[]
+        self.engine=core.Engine(self.client,core.Journal(temp.name),
+            lambda notice:self.notices.append(notice) or 'accept','multimodal-chat')
+        self.image='data:image/png;base64,dGVzdA=='
+
+    def test_primary_non_diffusion_outputs_require_safety_payload_but_not_fake_flags(self):
+        models=[row for row in core.MODEL_BY_ID.values() if row.get('primary') and row['family']!='diffusion']
+        self.assertEqual(len(models),4)
+        for row in models:
+            with self.subTest(model=row['id']):
+                result=self.engine.generate('blue teapot',settings={'model':row['id']},request_token=row['id'])
+                self.assertTrue(result['success'],result)
+                self.assertIsNone(result['has_nsfw_concepts'])
+                self.assertIsNone(result['actual_cost'])
+                if row['family']=='nano3':
+                    self.assertEqual(self.client.latest_payload['safety_tolerance'],'1')
+                    self.assertIs(self.client.latest_payload['limit_generations'],True)
+                    self.assertIsNone(result['size_matches_request'])
+                else:
+                    self.assertIs(self.client.latest_payload['enable_safety_checker'],True)
+                    self.assertIs(result['size_matches_request'],True)
+
+    def test_new_default_reuses_consent_for_new_prompt_but_reconfirms_quality_and_edit(self):
+        for prompt,settings,images in [('blue teapot',{},None),('red teapot',{},None),
+                                       ('green teapot',{'quality':'high'},None),
+                                       ('make it blue',{'quality':'high'},[self.image])]:
+            result=self.engine.generate(prompt,settings=settings,images=images,request_token=prompt)
+            self.assertTrue(result['success'],result)
+        self.assertEqual(len(self.notices),3)
+        self.assertEqual(len([call for call in self.client.calls if call[0]=='POST']),4)
+        self.assertEqual(result['modality'],'edit')
+        self.assertEqual(result['model'],'google/nano-banana-3/edit')
+
+    def test_unsupported_reference_count_and_mask_fail_before_quote_or_post(self):
+        for kwargs in ({'images':[self.image]*5}, {'mask':self.image},
+                       {'settings':{'model':'bytedance/seedream/v5/pro/text-to-image'},'images':[self.image],'mask':self.image}):
+            result=self.engine.generate('blue teapot',**kwargs)
+            self.assertFalse(result['success'])
+            self.assertIs(result['inference_submitted'],False)
+        self.assertEqual(self.client.quotes,0)
+        self.assertEqual(self.client.calls,[])
+        self.assertEqual(self.notices,[])
+
+    def test_nano_native_8k_is_preserved_and_decline_never_submits(self):
+        self.engine.consent=lambda notice:self.notices.append(notice) or 'decline'
+        result=self.engine.generate('blue teapot in 8K')
+        self.assertEqual(result['error_type'],'cost_consent_declined')
+        self.assertEqual(self.client.calls,[])
+        self.assertIn('8K',self.notices[0])
 
 
 if __name__ == '__main__':

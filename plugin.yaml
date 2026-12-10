@@ -1,5 +1,5 @@
 name: fal-safe
-version: 0.2.0
+version: 0.3.0
 description: FAL images, per-chat model controls and cost consent with mandatory safety filtering.
 author: ebahkitov
 license: MIT
@@ -13,10 +13,11 @@ provides_tools:
   - fal_safe_status
 config_schema:
   api_key: {type: secret, env: FAL_KEY, label: "API-ключ FAL", description: "Хранится в защищённом окружении этого агента. Не передаётся в чат или Git."}
-  generation_model: {type: str, default: "fal-ai/flux-2/klein/9b", choices: ["fal-ai/flux-2/klein/9b", "fal-ai/flux-2/klein/9b/base", "fal-ai/flux-2"], label: "Модель по умолчанию"}
+  billing_api_key: {type: secret, env: FAL_BILLING_KEY, label: "API-ключ FAL Billing (необязательно)", description: "Отдельный ключ только для чтения фактических списаний. Введите вручную; ключ генерации остаётся отдельным."}
+  generation_model: {type: str, default: "google/nano-banana-3", label: "Модель по умолчанию", description: "Выбирается в основной странице FAL; список версий и возможности загружаются из API."}
   generation_quality: {type: str, default: fast, choices: [fast, balanced, high], label: "Качество по умолчанию", description: "fast — быстро, balanced — сбалансированно, high — высокое"}
-  generation_resolution: {type: int, default: 1024, label: "Длинная сторона, пикселей", description: "512, 768, 1024, 1152, 1536 или 2048"}
-  generation_aspect_ratio: {type: str, default: square, choices: [square, landscape, portrait], label: "Пропорции по умолчанию"}
-  generation_num_images: {type: int, default: 1, label: "Количество изображений", description: "От 1 до 4 за запрос"}
+  generation_resolution: {type: str, default: auto, choices: [auto, "512", "768", "1024", "1152", "1536", "2048", "4096", "8192", max], label: "Разрешение по умолчанию", description: "Авто: запрошенный размер либо минимум выбранной модели. У Nano используются родные уровни площади, включая 8K у Nano Banana 3."}
+  generation_aspect_ratio: {type: str, default: square, choices: [square, landscape, portrait, "4:3", "3:4", "16:9", "9:16", "21:9", "9:21"], label: "Пропорции по умолчанию", description: "square=1:1, landscape=3:2, portrait=2:3. Панель показывает размеры в пикселях."}
+  generation_num_images: {type: int, default: 1, label: "Картинок за один запрос", description: "От 1 до 4 отдельных вариантов; каждое изображение учитывается в стоимости."}
   generation_output_format: {type: str, default: png, choices: [png, jpeg, webp], label: "Формат файла"}
-  generation_max_estimate_usd: {type: float, default: 0.02, label: "Порог оценки за запрос, $", description: "Блокирует более дорогую оценку. Не является лимитом биллинга FAL."}
+  generation_max_estimate_usd: {type: float, default: 0.20, label: "Порог оценки за запрос, $", description: "Для расчёта по входным данным применяется резерв 2×. Не является лимитом биллинга FAL."}

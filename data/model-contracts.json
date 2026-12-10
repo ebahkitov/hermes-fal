@@ -1,0 +1,1633 @@
+{
+  "schema_version": 1,
+  "source": "FAL Queue OpenAPI; verified 2026-12-10",
+  "models": {
+    "bytedance/seedream/v5/pro/edit": {
+      "required": [
+        "prompt",
+        "image_urls"
+      ],
+      "properties": {
+        "image_size": {
+          "default": "auto_2K",
+          "x-fal": {
+            "max_area": 4624220,
+            "min_aspect_ratio": 0.0625,
+            "max_aspect_ratio": 16,
+            "min_area": 921600
+          },
+          "enum": [
+            "square_hd",
+            "square",
+            "portrait_4_3",
+            "portrait_16_9",
+            "landscape_4_3",
+            "landscape_16_9",
+            "auto_1K",
+            "auto_1.5K",
+            "auto_2K"
+          ]
+        },
+        "num_images": {
+          "type": "integer",
+          "default": 1,
+          "minimum": 1,
+          "maximum": 6
+        },
+        "enhance_prompt_mode": {
+          "type": "string",
+          "default": "standard",
+          "enum": [
+            "standard",
+            "fast"
+          ]
+        },
+        "prompt": {
+          "type": "string"
+        },
+        "image_urls": {
+          "type": "array"
+        },
+        "enable_safety_checker": {
+          "type": "boolean",
+          "default": true
+        },
+        "output_format": {
+          "type": "string",
+          "default": "jpeg",
+          "enum": [
+            "jpeg",
+            "png"
+          ]
+        }
+      }
+    },
+    "bytedance/seedream/v5/pro/text-to-image": {
+      "required": [
+        "prompt"
+      ],
+      "properties": {
+        "image_size": {
+          "default": "auto_2K",
+          "x-fal": {
+            "max_area": 4624220,
+            "min_aspect_ratio": 0.0625,
+            "max_aspect_ratio": 16,
+            "min_area": 921600
+          },
+          "enum": [
+            "square_hd",
+            "square",
+            "portrait_4_3",
+            "portrait_16_9",
+            "landscape_4_3",
+            "landscape_16_9",
+            "auto_1K",
+            "auto_1.5K",
+            "auto_2K"
+          ]
+        },
+        "num_images": {
+          "type": "integer",
+          "default": 1,
+          "minimum": 1,
+          "maximum": 6
+        },
+        "enhance_prompt_mode": {
+          "type": "string",
+          "default": "standard",
+          "enum": [
+            "standard",
+            "fast"
+          ]
+        },
+        "prompt": {
+          "type": "string"
+        },
+        "enable_safety_checker": {
+          "type": "boolean",
+          "default": true
+        },
+        "output_format": {
+          "type": "string",
+          "default": "jpeg",
+          "enum": [
+            "jpeg",
+            "png"
+          ]
+        }
+      }
+    },
+    "fal-ai/flux-2/klein/9b/edit": {
+      "required": [
+        "prompt",
+        "image_urls"
+      ],
+      "properties": {
+        "output_format": {
+          "type": "string",
+          "default": "png",
+          "enum": [
+            "jpeg",
+            "png",
+            "webp"
+          ]
+        },
+        "image_urls": {
+          "type": "array"
+        },
+        "prompt": {
+          "type": "string"
+        },
+        "enable_safety_checker": {
+          "type": "boolean",
+          "default": true
+        },
+        "image_size": {
+          "enum": [
+            "square_hd",
+            "square",
+            "portrait_4_3",
+            "portrait_16_9",
+            "landscape_4_3",
+            "landscape_16_9"
+          ]
+        },
+        "num_images": {
+          "minimum": 1,
+          "maximum": 4,
+          "default": 1,
+          "type": "integer"
+        }
+      }
+    },
+    "fal-ai/nano-banana-2": {
+      "required": [
+        "prompt"
+      ],
+      "properties": {
+        "prompt": {
+          "maxLength": 50000,
+          "type": "string",
+          "minLength": 3
+        },
+        "num_images": {
+          "maximum": 4,
+          "default": 1,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "limit_generations": {
+          "default": true,
+          "type": "boolean"
+        },
+        "resolution": {
+          "default": "1K",
+          "enum": [
+            "0.5K",
+            "1K",
+            "2K",
+            "4K"
+          ],
+          "type": "string"
+        },
+        "safety_tolerance": {
+          "default": "4",
+          "enum": [
+            "1",
+            "2",
+            "3",
+            "4",
+            "5",
+            "6"
+          ],
+          "type": "string"
+        },
+        "output_format": {
+          "default": "png",
+          "enum": [
+            "jpeg",
+            "png",
+            "webp"
+          ],
+          "type": "string"
+        },
+        "thinking_level": {
+          "enum": [
+            "minimal",
+            "high"
+          ]
+        },
+        "aspect_ratio": {
+          "default": "auto",
+          "enum": [
+            "auto",
+            "21:9",
+            "16:9",
+            "3:2",
+            "4:3",
+            "5:4",
+            "1:1",
+            "4:5",
+            "3:4",
+            "2:3",
+            "9:16",
+            "4:1",
+            "1:4",
+            "8:1",
+            "1:8"
+          ]
+        }
+      }
+    },
+    "fal-ai/nano-banana-2/edit": {
+      "required": [
+        "prompt"
+      ],
+      "properties": {
+        "prompt": {
+          "maxLength": 50000,
+          "type": "string",
+          "minLength": 3
+        },
+        "num_images": {
+          "maximum": 4,
+          "default": 1,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "resolution": {
+          "default": "1K",
+          "enum": [
+            "0.5K",
+            "1K",
+            "2K",
+            "4K"
+          ],
+          "type": "string"
+        },
+        "image_urls": {
+          "type": "array"
+        },
+        "safety_tolerance": {
+          "default": "4",
+          "enum": [
+            "1",
+            "2",
+            "3",
+            "4",
+            "5",
+            "6"
+          ],
+          "type": "string"
+        },
+        "limit_generations": {
+          "default": true,
+          "type": "boolean"
+        },
+        "output_format": {
+          "default": "png",
+          "enum": [
+            "jpeg",
+            "png",
+            "webp"
+          ],
+          "type": "string"
+        },
+        "thinking_level": {
+          "enum": [
+            "minimal",
+            "high"
+          ]
+        },
+        "aspect_ratio": {
+          "default": "auto",
+          "enum": [
+            "auto",
+            "21:9",
+            "16:9",
+            "3:2",
+            "4:3",
+            "5:4",
+            "1:1",
+            "4:5",
+            "3:4",
+            "2:3",
+            "9:16",
+            "4:1",
+            "1:4",
+            "8:1",
+            "1:8"
+          ]
+        }
+      }
+    },
+    "fal-ai/nano-banana-pro": {
+      "required": [
+        "prompt"
+      ],
+      "properties": {
+        "aspect_ratio": {
+          "default": "1:1",
+          "enum": [
+            "auto",
+            "21:9",
+            "16:9",
+            "3:2",
+            "4:3",
+            "5:4",
+            "1:1",
+            "4:5",
+            "3:4",
+            "2:3",
+            "9:16",
+            "4:1",
+            "1:4",
+            "8:1",
+            "1:8"
+          ]
+        },
+        "resolution": {
+          "type": "string",
+          "default": "1K",
+          "enum": [
+            "1K",
+            "2K",
+            "4K"
+          ]
+        },
+        "num_images": {
+          "minimum": 1,
+          "type": "integer",
+          "default": 1,
+          "maximum": 4
+        },
+        "prompt": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 50000
+        },
+        "safety_tolerance": {
+          "type": "string",
+          "default": "4",
+          "enum": [
+            "1",
+            "2",
+            "3",
+            "4",
+            "5",
+            "6"
+          ]
+        },
+        "output_format": {
+          "type": "string",
+          "default": "png",
+          "enum": [
+            "jpeg",
+            "png",
+            "webp"
+          ]
+        },
+        "thinking_level": {
+          "type": "string",
+          "enum": [
+            "high"
+          ]
+        },
+        "limit_generations": {
+          "type": "boolean",
+          "default": true
+        }
+      }
+    },
+    "fal-ai/nano-banana-pro/edit": {
+      "required": [
+        "prompt"
+      ],
+      "properties": {
+        "image_urls": {
+          "type": "array"
+        },
+        "resolution": {
+          "type": "string",
+          "default": "1K",
+          "enum": [
+            "1K",
+            "2K",
+            "4K"
+          ]
+        },
+        "num_images": {
+          "minimum": 1,
+          "type": "integer",
+          "default": 1,
+          "maximum": 4
+        },
+        "aspect_ratio": {
+          "default": "auto",
+          "enum": [
+            "auto",
+            "21:9",
+            "16:9",
+            "3:2",
+            "4:3",
+            "5:4",
+            "1:1",
+            "4:5",
+            "3:4",
+            "2:3",
+            "9:16",
+            "4:1",
+            "1:4",
+            "8:1",
+            "1:8"
+          ]
+        },
+        "prompt": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 50000
+        },
+        "safety_tolerance": {
+          "type": "string",
+          "default": "4",
+          "enum": [
+            "1",
+            "2",
+            "3",
+            "4",
+            "5",
+            "6"
+          ]
+        },
+        "output_format": {
+          "type": "string",
+          "default": "png",
+          "enum": [
+            "jpeg",
+            "png",
+            "webp"
+          ]
+        },
+        "thinking_level": {
+          "type": "string",
+          "enum": [
+            "high"
+          ]
+        },
+        "limit_generations": {
+          "type": "boolean",
+          "default": true
+        }
+      }
+    },
+    "google/nano-banana-3": {
+      "required": [
+        "prompt"
+      ],
+      "properties": {
+        "output_format": {
+          "type": "string",
+          "default": "png",
+          "enum": [
+            "jpeg",
+            "png",
+            "webp"
+          ]
+        },
+        "aspect_ratio": {
+          "default": "auto",
+          "enum": [
+            "auto",
+            "21:9",
+            "16:9",
+            "3:2",
+            "4:3",
+            "5:4",
+            "1:1",
+            "4:5",
+            "3:4",
+            "2:3",
+            "9:16",
+            "4:1",
+            "1:4",
+            "8:1",
+            "1:8"
+          ]
+        },
+        "resolution": {
+          "type": "string",
+          "default": "1K",
+          "enum": [
+            "1K",
+            "2K",
+            "4K",
+            "8K"
+          ]
+        },
+        "prompt": {
+          "type": "string",
+          "maxLength": 50000,
+          "minLength": 3
+        },
+        "thinking_level": {
+          "default": "medium",
+          "enum": [
+            "minimal",
+            "medium",
+            "high"
+          ]
+        },
+        "limit_generations": {
+          "type": "boolean",
+          "default": true
+        },
+        "num_images": {
+          "type": "integer",
+          "minimum": 1,
+          "default": 1,
+          "maximum": 4
+        },
+        "safety_tolerance": {
+          "type": "string",
+          "default": "4",
+          "enum": [
+            "1",
+            "2",
+            "3",
+            "4",
+            "5",
+            "6"
+          ]
+        }
+      }
+    },
+    "google/nano-banana-3/edit": {
+      "required": [
+        "prompt"
+      ],
+      "properties": {
+        "aspect_ratio": {
+          "default": "auto",
+          "enum": [
+            "auto",
+            "21:9",
+            "16:9",
+            "3:2",
+            "4:3",
+            "5:4",
+            "1:1",
+            "4:5",
+            "3:4",
+            "2:3",
+            "9:16",
+            "4:1",
+            "1:4",
+            "8:1",
+            "1:8"
+          ]
+        },
+        "image_urls": {
+          "type": "array"
+        },
+        "resolution": {
+          "type": "string",
+          "default": "1K",
+          "enum": [
+            "1K",
+            "2K",
+            "4K",
+            "8K"
+          ]
+        },
+        "mask_url": {},
+        "num_images": {
+          "type": "integer",
+          "minimum": 1,
+          "default": 1,
+          "maximum": 4
+        },
+        "prompt": {
+          "type": "string",
+          "maxLength": 50000,
+          "minLength": 3
+        },
+        "safety_tolerance": {
+          "type": "string",
+          "default": "4",
+          "enum": [
+            "1",
+            "2",
+            "3",
+            "4",
+            "5",
+            "6"
+          ]
+        },
+        "output_format": {
+          "type": "string",
+          "default": "png",
+          "enum": [
+            "jpeg",
+            "png",
+            "webp"
+          ]
+        },
+        "thinking_level": {
+          "default": "medium",
+          "enum": [
+            "minimal",
+            "medium",
+            "high"
+          ]
+        },
+        "limit_generations": {
+          "type": "boolean",
+          "default": true
+        }
+      }
+    },
+    "openai/gpt-image-2.5/flare/edit": {
+      "required": [
+        "prompt",
+        "image_urls"
+      ],
+      "properties": {
+        "image_size": {
+          "default": "auto",
+          "enum": [
+            "square_hd",
+            "square",
+            "portrait_4_3",
+            "portrait_16_9",
+            "landscape_4_3",
+            "landscape_16_9",
+            "auto"
+          ]
+        },
+        "enable_safety_checker": {
+          "type": "boolean",
+          "default": true
+        },
+        "image_urls": {
+          "maxItems": 16,
+          "type": "array"
+        },
+        "mask_url": {},
+        "prompt": {
+          "minLength": 1,
+          "type": "string",
+          "maxLength": 32000
+        },
+        "num_images": {
+          "type": "integer",
+          "default": 1,
+          "maximum": 10,
+          "minimum": 1
+        },
+        "quality": {
+          "type": "string",
+          "default": "high",
+          "enum": [
+            "auto",
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ]
+        },
+        "output_format": {
+          "type": "string",
+          "default": "png",
+          "enum": [
+            "jpeg",
+            "png",
+            "webp"
+          ]
+        }
+      }
+    },
+    "openai/gpt-image-2.5/flare/text-to-image": {
+      "required": [
+        "prompt"
+      ],
+      "properties": {
+        "image_size": {
+          "default": "landscape_4_3",
+          "enum": [
+            "square_hd",
+            "square",
+            "portrait_4_3",
+            "portrait_16_9",
+            "landscape_4_3",
+            "landscape_16_9",
+            "auto"
+          ]
+        },
+        "enable_safety_checker": {
+          "type": "boolean",
+          "default": true
+        },
+        "num_images": {
+          "type": "integer",
+          "default": 1,
+          "maximum": 10,
+          "minimum": 1
+        },
+        "prompt": {
+          "minLength": 1,
+          "type": "string",
+          "maxLength": 32000
+        },
+        "quality": {
+          "type": "string",
+          "default": "high",
+          "enum": [
+            "auto",
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ]
+        },
+        "output_format": {
+          "type": "string",
+          "default": "png",
+          "enum": [
+            "jpeg",
+            "png",
+            "webp"
+          ]
+        }
+      }
+    },
+    "openai/gpt-image-2.5/sunburst/edit": {
+      "required": [
+        "prompt",
+        "image_urls"
+      ],
+      "properties": {
+        "num_images": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10,
+          "default": 1
+        },
+        "mask_url": {},
+        "image_urls": {
+          "type": "array",
+          "maxItems": 16
+        },
+        "image_size": {
+          "default": "auto",
+          "enum": [
+            "square_hd",
+            "square",
+            "portrait_4_3",
+            "portrait_16_9",
+            "landscape_4_3",
+            "landscape_16_9",
+            "auto"
+          ]
+        },
+        "quality": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ],
+          "default": "high"
+        },
+        "prompt": {
+          "type": "string",
+          "maxLength": 32000,
+          "minLength": 1
+        },
+        "enable_safety_checker": {
+          "type": "boolean",
+          "default": true
+        },
+        "output_format": {
+          "type": "string",
+          "enum": [
+            "jpeg",
+            "png",
+            "webp"
+          ],
+          "default": "png"
+        }
+      }
+    },
+    "openai/gpt-image-2.5/sunburst/text-to-image": {
+      "required": [
+        "prompt"
+      ],
+      "properties": {
+        "num_images": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10,
+          "default": 1
+        },
+        "prompt": {
+          "type": "string",
+          "maxLength": 32000,
+          "minLength": 1
+        },
+        "image_size": {
+          "default": "landscape_4_3",
+          "enum": [
+            "square_hd",
+            "square",
+            "portrait_4_3",
+            "portrait_16_9",
+            "landscape_4_3",
+            "landscape_16_9",
+            "auto"
+          ]
+        },
+        "quality": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ],
+          "default": "high"
+        },
+        "enable_safety_checker": {
+          "type": "boolean",
+          "default": true
+        },
+        "output_format": {
+          "type": "string",
+          "enum": [
+            "jpeg",
+            "png",
+            "webp"
+          ],
+          "default": "png"
+        }
+      }
+    },
+    "openai/gpt-image-2.6/flare/edit": {
+      "required": [
+        "prompt",
+        "image_urls"
+      ],
+      "properties": {
+        "quality": {
+          "type": "string",
+          "default": "high",
+          "enum": [
+            "auto",
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ]
+        },
+        "image_urls": {
+          "type": "array",
+          "maxItems": 16
+        },
+        "mask_url": {},
+        "reasoning_effort": {
+          "type": "string",
+          "default": "high",
+          "enum": [
+            "low",
+            "medium",
+            "high"
+          ]
+        },
+        "image_size": {
+          "default": "auto",
+          "enum": [
+            "square_hd",
+            "square",
+            "portrait_4_3",
+            "portrait_16_9",
+            "landscape_4_3",
+            "landscape_16_9",
+            "auto"
+          ]
+        },
+        "output_format": {
+          "type": "string",
+          "default": "png",
+          "enum": [
+            "jpeg",
+            "png",
+            "webp",
+            "gif"
+          ]
+        },
+        "enable_safety_checker": {
+          "type": "boolean",
+          "default": true
+        },
+        "prompt": {
+          "maxLength": 32000,
+          "type": "string",
+          "minLength": 1
+        },
+        "num_images": {
+          "minimum": 1,
+          "maximum": 10,
+          "default": 1,
+          "type": "integer"
+        }
+      }
+    },
+    "openai/gpt-image-2.6/flare/text-to-image": {
+      "required": [
+        "prompt"
+      ],
+      "properties": {
+        "output_format": {
+          "type": "string",
+          "default": "png",
+          "enum": [
+            "jpeg",
+            "png",
+            "webp",
+            "gif",
+            "svg"
+          ]
+        },
+        "quality": {
+          "type": "string",
+          "default": "high",
+          "enum": [
+            "auto",
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ]
+        },
+        "prompt": {
+          "maxLength": 32000,
+          "type": "string",
+          "minLength": 1
+        },
+        "reasoning_effort": {
+          "type": "string",
+          "default": "high",
+          "enum": [
+            "low",
+            "medium",
+            "high"
+          ]
+        },
+        "enable_safety_checker": {
+          "type": "boolean",
+          "default": true
+        },
+        "num_images": {
+          "minimum": 1,
+          "maximum": 10,
+          "default": 1,
+          "type": "integer"
+        },
+        "image_size": {
+          "default": "landscape_4_3",
+          "enum": [
+            "square_hd",
+            "square",
+            "portrait_4_3",
+            "portrait_16_9",
+            "landscape_4_3",
+            "landscape_16_9",
+            "auto"
+          ]
+        }
+      }
+    },
+    "openai/gpt-image-2.6/sunburst/edit": {
+      "required": [
+        "prompt",
+        "image_urls"
+      ],
+      "properties": {
+        "enable_safety_checker": {
+          "type": "boolean",
+          "default": true
+        },
+        "prompt": {
+          "type": "string",
+          "maxLength": 32000,
+          "minLength": 1
+        },
+        "image_urls": {
+          "type": "array",
+          "maxItems": 16
+        },
+        "output_format": {
+          "type": "string",
+          "enum": [
+            "jpeg",
+            "png",
+            "webp",
+            "gif"
+          ],
+          "default": "png"
+        },
+        "quality": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ],
+          "default": "high"
+        },
+        "reasoning_effort": {
+          "type": "string",
+          "enum": [
+            "low",
+            "medium",
+            "high"
+          ],
+          "default": "high"
+        },
+        "mask_url": {},
+        "image_size": {
+          "default": "auto",
+          "enum": [
+            "square_hd",
+            "square",
+            "portrait_4_3",
+            "portrait_16_9",
+            "landscape_4_3",
+            "landscape_16_9",
+            "auto"
+          ]
+        },
+        "num_images": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10,
+          "default": 1
+        }
+      }
+    },
+    "openai/gpt-image-2.6/sunburst/text-to-image": {
+      "required": [
+        "prompt"
+      ],
+      "properties": {
+        "output_format": {
+          "type": "string",
+          "enum": [
+            "jpeg",
+            "png",
+            "webp",
+            "gif",
+            "svg"
+          ],
+          "default": "png"
+        },
+        "prompt": {
+          "type": "string",
+          "maxLength": 32000,
+          "minLength": 1
+        },
+        "reasoning_effort": {
+          "type": "string",
+          "enum": [
+            "low",
+            "medium",
+            "high"
+          ],
+          "default": "high"
+        },
+        "enable_safety_checker": {
+          "type": "boolean",
+          "default": true
+        },
+        "image_size": {
+          "default": "landscape_4_3",
+          "enum": [
+            "square_hd",
+            "square",
+            "portrait_4_3",
+            "portrait_16_9",
+            "landscape_4_3",
+            "landscape_16_9",
+            "auto"
+          ]
+        },
+        "num_images": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10,
+          "default": 1
+        },
+        "quality": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ],
+          "default": "high"
+        }
+      }
+    },
+    "openai/gpt-image-2": {
+      "required": [
+        "prompt"
+      ],
+      "properties": {
+        "quality": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "low",
+            "medium",
+            "high"
+          ],
+          "default": "high"
+        },
+        "image_size": {
+          "default": "landscape_4_3",
+          "enum": [
+            "square_hd",
+            "square",
+            "portrait_4_3",
+            "portrait_16_9",
+            "landscape_4_3",
+            "landscape_16_9",
+            "auto"
+          ]
+        },
+        "num_images": {
+          "type": "integer",
+          "default": 1,
+          "maximum": 10,
+          "minimum": 1
+        },
+        "prompt": {
+          "type": "string",
+          "maxLength": 32000,
+          "minLength": 1
+        },
+        "enable_safety_checker": {
+          "type": "boolean",
+          "default": true
+        },
+        "output_format": {
+          "type": "string",
+          "enum": [
+            "jpeg",
+            "png",
+            "webp"
+          ],
+          "default": "png"
+        }
+      }
+    },
+    "openai/gpt-image-2/edit": {
+      "required": [
+        "prompt",
+        "image_urls"
+      ],
+      "properties": {
+        "quality": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "low",
+            "medium",
+            "high"
+          ],
+          "default": "high"
+        },
+        "image_size": {
+          "default": "auto",
+          "enum": [
+            "square_hd",
+            "square",
+            "portrait_4_3",
+            "portrait_16_9",
+            "landscape_4_3",
+            "landscape_16_9",
+            "auto"
+          ]
+        },
+        "num_images": {
+          "type": "integer",
+          "default": 1,
+          "maximum": 10,
+          "minimum": 1
+        },
+        "prompt": {
+          "type": "string",
+          "maxLength": 32000,
+          "minLength": 1
+        },
+        "image_urls": {
+          "type": "array",
+          "maxItems": 16
+        },
+        "enable_safety_checker": {
+          "type": "boolean",
+          "default": true
+        },
+        "output_format": {
+          "type": "string",
+          "enum": [
+            "jpeg",
+            "png",
+            "webp"
+          ],
+          "default": "png"
+        },
+        "mask_url": {}
+      }
+    },
+    "fal-ai/flux-2/klein/9b": {
+      "required": [
+        "prompt"
+      ],
+      "properties": {
+        "output_format": {
+          "type": "string",
+          "default": "png",
+          "enum": [
+            "jpeg",
+            "png",
+            "webp"
+          ]
+        },
+        "num_inference_steps": {
+          "minimum": 4,
+          "maximum": 8,
+          "default": 4,
+          "type": "integer"
+        },
+        "prompt": {
+          "type": "string"
+        },
+        "enable_safety_checker": {
+          "type": "boolean",
+          "default": true
+        },
+        "image_size": {
+          "default": "landscape_4_3",
+          "enum": [
+            "square_hd",
+            "square",
+            "portrait_4_3",
+            "portrait_16_9",
+            "landscape_4_3",
+            "landscape_16_9"
+          ]
+        },
+        "num_images": {
+          "minimum": 1,
+          "maximum": 4,
+          "default": 1,
+          "type": "integer"
+        }
+      }
+    },
+    "fal-ai/flux/dev": {
+      "required": [
+        "prompt"
+      ],
+      "properties": {
+        "output_format": {
+          "default": "jpeg",
+          "type": "string",
+          "enum": [
+            "jpeg",
+            "png"
+          ]
+        },
+        "num_inference_steps": {
+          "default": 28,
+          "minimum": 1,
+          "maximum": 50,
+          "type": "integer"
+        },
+        "prompt": {
+          "type": "string"
+        },
+        "num_images": {
+          "default": 1,
+          "minimum": 1,
+          "maximum": 4,
+          "type": "integer"
+        },
+        "image_size": {
+          "default": "landscape_4_3",
+          "enum": [
+            "square_hd",
+            "square",
+            "portrait_4_3",
+            "portrait_16_9",
+            "landscape_4_3",
+            "landscape_16_9"
+          ]
+        },
+        "enable_safety_checker": {
+          "default": true,
+          "type": "boolean"
+        }
+      }
+    },
+    "fal-ai/flux/krea": {
+      "required": [
+        "prompt"
+      ],
+      "properties": {
+        "output_format": {
+          "default": "jpeg",
+          "type": "string",
+          "enum": [
+            "jpeg",
+            "png"
+          ]
+        },
+        "num_inference_steps": {
+          "default": 28,
+          "minimum": 1,
+          "maximum": 50,
+          "type": "integer"
+        },
+        "prompt": {
+          "type": "string"
+        },
+        "num_images": {
+          "default": 1,
+          "minimum": 1,
+          "maximum": 4,
+          "type": "integer"
+        },
+        "image_size": {
+          "default": "landscape_4_3",
+          "enum": [
+            "square_hd",
+            "square",
+            "portrait_4_3",
+            "portrait_16_9",
+            "landscape_4_3",
+            "landscape_16_9"
+          ]
+        },
+        "enable_safety_checker": {
+          "default": true,
+          "type": "boolean"
+        }
+      }
+    },
+    "fal-ai/flux/schnell": {
+      "required": [
+        "prompt"
+      ],
+      "properties": {
+        "output_format": {
+          "default": "jpeg",
+          "type": "string",
+          "enum": [
+            "jpeg",
+            "png"
+          ]
+        },
+        "num_inference_steps": {
+          "default": 4,
+          "minimum": 1,
+          "maximum": 12,
+          "type": "integer"
+        },
+        "prompt": {
+          "type": "string"
+        },
+        "num_images": {
+          "default": 1,
+          "minimum": 1,
+          "maximum": 4,
+          "type": "integer"
+        },
+        "image_size": {
+          "default": "landscape_4_3",
+          "enum": [
+            "square_hd",
+            "square",
+            "portrait_4_3",
+            "portrait_16_9",
+            "landscape_4_3",
+            "landscape_16_9"
+          ]
+        },
+        "enable_safety_checker": {
+          "default": true,
+          "type": "boolean"
+        }
+      }
+    },
+    "fal-ai/qwen-image": {
+      "required": [
+        "prompt"
+      ],
+      "properties": {
+        "output_format": {
+          "enum": [
+            "jpeg",
+            "png"
+          ],
+          "type": "string",
+          "default": "png"
+        },
+        "num_inference_steps": {
+          "minimum": 2,
+          "maximum": 250,
+          "default": 30,
+          "type": "integer"
+        },
+        "prompt": {
+          "type": "string"
+        },
+        "enable_safety_checker": {
+          "type": "boolean",
+          "default": true
+        },
+        "num_images": {
+          "minimum": 1,
+          "maximum": 4,
+          "default": 1,
+          "type": "integer"
+        },
+        "image_size": {
+          "default": "landscape_4_3",
+          "enum": [
+            "square_hd",
+            "square",
+            "portrait_4_3",
+            "portrait_16_9",
+            "landscape_4_3",
+            "landscape_16_9"
+          ]
+        }
+      }
+    },
+    "fal-ai/z-image/turbo": {
+      "required": [
+        "prompt"
+      ],
+      "properties": {
+        "output_format": {
+          "type": "string",
+          "enum": [
+            "jpeg",
+            "png",
+            "webp"
+          ],
+          "default": "png"
+        },
+        "prompt": {
+          "type": "string"
+        },
+        "enable_safety_checker": {
+          "type": "boolean",
+          "default": true
+        },
+        "num_inference_steps": {
+          "type": "integer",
+          "maximum": 8,
+          "minimum": 1,
+          "default": 8
+        },
+        "image_size": {
+          "default": "landscape_4_3",
+          "enum": [
+            "square_hd",
+            "square",
+            "portrait_4_3",
+            "portrait_16_9",
+            "landscape_4_3",
+            "landscape_16_9"
+          ]
+        },
+        "num_images": {
+          "type": "integer",
+          "maximum": 4,
+          "minimum": 1,
+          "default": 1
+        }
+      }
+    },
+    "fal-ai/flux-2/klein/9b/base": {
+      "required": [
+        "prompt"
+      ],
+      "properties": {
+        "output_format": {
+          "type": "string",
+          "default": "png",
+          "enum": [
+            "jpeg",
+            "png",
+            "webp"
+          ]
+        },
+        "num_inference_steps": {
+          "minimum": 4,
+          "maximum": 50,
+          "default": 28,
+          "type": "integer"
+        },
+        "prompt": {
+          "type": "string"
+        },
+        "enable_safety_checker": {
+          "type": "boolean",
+          "default": true
+        },
+        "image_size": {
+          "default": "landscape_4_3",
+          "enum": [
+            "square_hd",
+            "square",
+            "portrait_4_3",
+            "portrait_16_9",
+            "landscape_4_3",
+            "landscape_16_9"
+          ]
+        },
+        "num_images": {
+          "minimum": 1,
+          "maximum": 4,
+          "default": 1,
+          "type": "integer"
+        }
+      }
+    },
+    "fal-ai/flux-2": {
+      "required": [
+        "prompt"
+      ],
+      "properties": {
+        "output_format": {
+          "type": "string",
+          "enum": [
+            "jpeg",
+            "png",
+            "webp"
+          ],
+          "default": "png"
+        },
+        "num_images": {
+          "default": 1,
+          "maximum": 4,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "prompt": {
+          "type": "string"
+        },
+        "image_size": {
+          "default": "landscape_4_3",
+          "enum": [
+            "square_hd",
+            "square",
+            "portrait_4_3",
+            "portrait_16_9",
+            "landscape_4_3",
+            "landscape_16_9"
+          ]
+        },
+        "enable_safety_checker": {
+          "type": "boolean",
+          "default": true
+        },
+        "num_inference_steps": {
+          "default": 28,
+          "maximum": 50,
+          "minimum": 4,
+          "type": "integer"
+        }
+      }
+    }
+  }
+}

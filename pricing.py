@@ -7,6 +7,8 @@ import re
 import urllib.error
 import urllib.parse
 import urllib.request
+from decimal import Decimal, InvalidOperation
+import hashlib
 
 API_ROOT = "https://api.fal.ai/v1/"
 MAX_RESPONSE_BYTES = 1024 * 1024
@@ -93,6 +95,59 @@ def preflight(endpoint, key, fetch=read_json):
         return {"ok": False, "error": str(error), "inference_submitted": False}
     except (TypeError, AttributeError, KeyError):
         return {"ok": False, "error": "unexpected_response", "inference_submitted": False}
+
+
+def input_estimate(endpoint, key, payload):
+    """The documented, non-billed pricing estimator; NEVER an inference endpoint.
+
+    Require a complete quote for this item. Token quantities can vary by prompt;
+    the separate tariff fingerprint contains rates, never quantities or prompts.
+    """
+    if not valid_endpoint(endpoint) or not key or not isinstance(payload, dict):
+        raise PreflightError('invalid_estimate_request')
+    request = urllib.request.Request(API_ROOT + 'models/pricing/estimate',
+        data=json.dumps({'items':[{'endpoint_id':endpoint,'input':payload}]}).encode(),
+        headers={'Authorization':'Key '+key,'Accept':'application/json','Content-Type':'application/json'},
+        method='POST')
+    try:
+        with urllib.request.build_opener(NoRedirect()).open(request, timeout=30) as reply:
+            raw=reply.read(MAX_RESPONSE_BYTES+1)
+    except urllib.error.HTTPError as error:
+        code=error.code; error.close()
+        raise PreflightError('estimate_http_'+str(code)) from None
+    except (urllib.error.URLError, OSError, TimeoutError):
+        raise PreflightError('estimate_network_error') from None
+    try:
+        if len(raw)>MAX_RESPONSE_BYTES:
+            raise ValueError('too_large')
+        result=json.loads(raw)
+        items=result.get('items')
+        if (result.get('currency')!='USD' or result.get('status')!='complete'
+                or not isinstance(items,list) or len(items)!=1):
+            raise ValueError('incomplete')
+        item=items[0]
+        if item.get('endpoint_id')!=endpoint or item.get('status')!='complete' or item.get('error') or item.get('warnings'):
+            raise ValueError('incomplete_item')
+        cost=Decimal(item['cost_subtotal'])
+        if not cost.is_finite() or cost<0:
+            raise ValueError('invalid_cost')
+        components=item.get('per_request',{}).get('components')
+        if not isinstance(components,list) or not components:
+            raise ValueError('missing_tariff')
+        rates=[]
+        for component in components:
+            rate=Decimal(component['rate'])
+            if not rate.is_finite() or rate<0:
+                raise ValueError('invalid_rate')
+            rates.append({k:component.get(k) for k in ('metric','billing_unit','rate','dimensions')})
+        signature=hashlib.sha256(json.dumps([item.get('priced_as',endpoint),rates],sort_keys=True).encode()).hexdigest()
+        # A planning reserve is explicit. It is not a service-side billing cap.
+        return {'estimated_usd':float(cost), 'planning_usd':float(cost*2),
+                'currency':'USD','unit':'request','unit_price':None,
+                'confidence':item.get('per_request',{}).get('confidence',result.get('confidence')),
+                'tariff_signature':signature, 'pricing_source':'input_estimate'}
+    except (ValueError,TypeError,KeyError,AttributeError,InvalidOperation):
+        raise PreflightError('complete_input_estimate_unavailable') from None
 
 
 def main(argv=None):
