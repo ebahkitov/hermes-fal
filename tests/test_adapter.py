@@ -1,0 +1,242 @@
+"""Hermes adapter contracts with tiny API stubs; no Hermes install or network needed.
+
+Run from the repository root: python -m unittest discover -s tests
+"""
+import importlib.util
+import json
+from pathlib import Path
+import sys
+import tempfile
+import types
+import unittest
+from unittest.mock import Mock, patch
+
+
+FIXTURE_KEY = 'adapter-fixture-token-not-a-real-key'
+
+
+class CaptureContext:
+    def __init__(self):
+        self.tools = {}
+        self.rpcs = {}
+        self.skills = []
+        self.providers = []
+        self.config = {}
+        self.reads = []
+        self.writes = []
+
+    def register_tool(self, **registration):
+        self.tools[registration['name']] = registration
+
+    def register_rpc(self, name, handler):
+        self.rpcs[name] = handler
+
+    def register_skill(self, *args, **kwargs):
+        self.skills.append((args, kwargs))
+
+    def register_image_gen_provider(self, provider):
+        self.providers.append(provider)
+
+    def get_config(self, key, default=None):
+        # Native Hermes reserves these routing keys. A regression must fail here,
+        # rather than returning a fake value that masks a production RPC error.
+        if key in {'model', 'provider'}:
+            raise AssertionError('reserved native configuration key: ' + key)
+        self.reads.append(key)
+        return self.config.get(key, default)
+
+    def set_config(self, key, value):
+        if not key.startswith('generation_'):
+            raise AssertionError('unscoped generation default: ' + key)
+        self.writes.append((key, value))
+        self.config[key] = value
+
+
+class AdapterTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.home = Path(self.temp.name)
+        self.secret = Mock(return_value=FIXTURE_KEY)
+        self.no_human = Mock(return_value=False)
+        self.autonomous_turn = Mock(return_value=False)
+        self.native_consent = Mock(return_value='accept')
+
+        agent = types.ModuleType('agent')
+        agent.__path__ = []
+        provider_api = types.ModuleType('agent.image_gen_provider')
+        provider_api.ImageGenProvider = type('ImageGenProvider', (), {})
+        secrets_api = types.ModuleType('agent.secret_scope')
+        secrets_api.get_secret = self.secret
+        approval = types.ModuleType('approval')
+        approval.__path__ = []
+        context = types.ModuleType('approval.context')
+        context.get_current_session_key = lambda: 'agent:main:local:dm:chat-authoritative'
+        context._no_user_can_answer = self.no_human
+        context._is_unattended_turn_approval_context = self.autonomous_turn
+        context._approval_tool_call_id = types.SimpleNamespace(get=lambda: 'native-tool-call-id')
+        approval.context = context
+        prompt = types.ModuleType('approval.prompt')
+        prompt.request_elicitation_consent = self.native_consent
+        constants = types.ModuleType('hermes_constants')
+        constants.get_hermes_home = lambda: self.home
+
+        stubs = {
+            'agent': agent, 'agent.image_gen_provider': provider_api,
+            'agent.secret_scope': secrets_api, 'approval': approval,
+            'approval.context': context, 'approval.prompt': prompt,
+            'hermes_constants': constants,
+        }
+        self.enterContext(patch.dict(sys.modules, stubs))
+        # Even a mistakenly introduced network call must fail this suite locally.
+        self.network = self.enterContext(patch('urllib.request.OpenerDirector.open',
+            side_effect=AssertionError('Adapter tests must never contact a service')))
+        root = Path(__file__).resolve().parents[1]
+        name = '_fal_adapter_contract_fixture'
+        spec = importlib.util.spec_from_file_location(name, root / '__init__.py',
+            submodule_search_locations=[str(root)])
+        self.adapter = importlib.util.module_from_spec(spec)
+        sys.modules[name] = self.adapter
+        spec.loader.exec_module(self.adapter)
+        self.context_api = context
+        self.ctx = CaptureContext()
+        self.adapter.register(self.ctx)
+
+    def tearDown(self):
+        self.network.assert_not_called()
+
+    def generation(self, args):
+        return json.loads(self.ctx.tools['fal_safe_generate']['handler'](args))
+
+    def test_native_registration_and_prompt_only_schema(self):
+        self.assertEqual(set(self.ctx.tools), {'fal_safe_generate', 'fal_safe_status'})
+        self.assertEqual(set(self.ctx.rpcs), {
+            'settings.get', 'settings.set', 'settings.reset', 'settings.revoke'})
+        self.assertEqual(len(self.ctx.providers), 1)
+        self.assertEqual(self.ctx.providers[0].name, 'fal-safe')
+        self.assertEqual(len(self.ctx.skills), 1)
+        skill_args, _ = self.ctx.skills[0]
+        self.assertEqual(skill_args[0], 'fal-images')
+        self.assertEqual(skill_args[1].relative_to(Path(self.adapter.__file__).parent).as_posix(),
+                         'skills/fal-images/SKILL.md')
+        entry = self.ctx.tools['fal_safe_generate']
+        self.assertEqual(entry['toolset'], 'fal_safe')
+        self.assertEqual(entry['requires_env'], ['FAL_KEY'])
+        schema = entry['schema']['parameters']
+        self.assertEqual(set(schema['properties']), {'prompt'})
+        self.assertEqual(schema['required'], ['prompt'])
+        self.assertIs(schema['additionalProperties'], False)
+        self.assertEqual(schema['properties']['prompt']['maxLength'], 4000)
+        status = self.ctx.tools['fal_safe_status']['schema']['parameters']
+        self.assertEqual(set(status['properties']), {'job_id'})
+        self.assertIs(status['additionalProperties'], False)
+
+    def test_rpc_uses_authoritative_keyword_session_not_spoofed_params(self):
+        preferences = Mock()
+        for method in ('snapshot', 'set', 'reset', 'revoke'):
+            getattr(preferences, method).return_value = {'session_id': 'authorized-chat'}
+        params = {'session_id': 'spoofed-chat', 'scope': 'defaults', 'values': {'quality': 'high'}}
+        with patch.object(self.adapter, 'Preferences', return_value=preferences), \
+             patch.object(self.adapter, 'Journal'):
+            for name in ('get', 'set', 'reset', 'revoke'):
+                result = self.ctx.rpcs['settings.' + name](params, session_id='authorized-chat')
+                self.assertEqual(result['session_id'], 'authorized-chat')
+        preferences.snapshot.assert_called_once_with('authorized-chat')
+        preferences.set.assert_called_once_with('authorized-chat', {'quality': 'high'}, 'defaults')
+        preferences.reset.assert_called_once_with('authorized-chat')
+        preferences.revoke.assert_called_once_with('authorized-chat')
+
+    def test_settings_snapshot_exposes_key_presence_without_secret(self):
+        result = self.ctx.rpcs['settings.get']({}, session_id='chat-snapshot')
+        self.assertIs(result['key_configured'], True)
+        self.assertNotIn(FIXTURE_KEY, json.dumps(result))
+        self.assertFalse({'api_key', 'FAL_KEY', 'credentials', 'token'} & set(result))
+        self.secret.return_value = None
+        without_key = self.ctx.rpcs['settings.get']({}, session_id='chat-snapshot')
+        self.assertIs(without_key['key_configured'], False)
+        self.secret.assert_called_with('FAL_KEY')
+
+    def test_native_defaults_use_generation_prefix_instead_of_reserved_model_key(self):
+        snapshot = self.ctx.rpcs['settings.get']({}, session_id='chat-defaults')
+        expected = {'generation_' + key for key in snapshot['defaults']}
+        self.assertEqual(set(self.ctx.reads), expected)
+        result = self.ctx.rpcs['settings.set'](
+            {'scope': 'defaults', 'values': {'quality': 'high'}}, session_id='chat-defaults')
+        self.assertEqual(self.ctx.writes, [('generation_quality', 'high')])
+        self.assertEqual(result['defaults']['quality'], 'high')
+        self.assertTrue(all(key.startswith('generation_') for key in self.ctx.reads))
+
+    def test_cached_chat_consent_does_not_allow_single_query_or_background(self):
+        journal = self.adapter.Journal(self.adapter.data_directory())
+        _, revision = journal.consent_state('chat-authoritative')
+        self.assertTrue(journal.grant_consent('chat-authoritative', 'cached-cost-profile', revision))
+        self.assertEqual(self.ctx.rpcs['settings.get']({}, session_id='chat-authoritative')['consent'],
+                         'granted')
+        for single_query, background in ((True, False), (False, True)):
+            with self.subTest(single_query=single_query, background=background):
+                self.no_human.return_value = single_query
+                self.autonomous_turn.return_value = background
+                with patch.object(self.adapter, 'make_engine') as make_engine:
+                    result = self.generation({'prompt': 'fixture teapot'})
+                    self.assertEqual(result['error_type'], 'interactive_chat_required')
+                    self.assertIs(result['inference_submitted'], False)
+                    provider_result = self.adapter.FalSafeProvider().generate('fixture teapot')
+                    self.assertEqual(provider_result['error_type'], 'interactive_chat_required')
+                    make_engine.assert_not_called()
+
+    def test_unavailable_native_context_or_key_fails_before_engine(self):
+        with patch.object(self.adapter, 'make_engine') as make_engine:
+            self.no_human.side_effect = RuntimeError('fixture native context unavailable')
+            self.assertEqual(self.generation({'prompt': 'fixture'})['error_type'], 'interactive_chat_required')
+            self.no_human.side_effect = None
+            self.secret.side_effect = RuntimeError('fixture credential scope unavailable')
+            result = self.generation({'prompt': 'fixture'})
+            self.assertEqual(result['error_type'], 'missing_FAL_KEY')
+            self.assertIs(result['inference_submitted'], False)
+            make_engine.assert_not_called()
+
+    def test_tool_binds_saved_settings_and_native_call_id_not_agent_overrides(self):
+        preferences = Mock()
+        saved = {'model': 'saved-model', 'quality': 'balanced', 'num_images': 2}
+        preferences.effective.return_value = saved
+        engine = Mock()
+        engine.generate.return_value = {'success': True, 'image': 'fixture-image'}
+        with patch.object(self.adapter, 'Preferences', return_value=preferences), \
+             patch.object(self.adapter, 'Journal'), \
+             patch.object(self.adapter, 'make_engine', return_value=engine) as make_engine:
+            result = self.generation({'prompt': 'fixture teapot', 'model': 'spoof-model',
+                                      'session_id': 'spoof-chat', 'request_token': 'spoof-call',
+                                      'settings': {'num_images': 4}})
+        preferences.effective.assert_called_once_with('chat-authoritative')
+        make_engine.assert_called_once_with('chat-authoritative')
+        engine.generate.assert_called_once_with('fixture teapot', settings=saved,
+                                                request_token='native-tool-call-id')
+        self.assertTrue(result['success'])
+        self.assertIn('display_hint', result)
+        self.assertNotIn(FIXTURE_KEY, json.dumps(result))
+
+    def test_make_engine_uses_scoped_secret_and_nonremembered_native_consent(self):
+        with patch.object(self.adapter, 'Client') as client, \
+             patch.object(self.adapter, 'Engine') as engine:
+            self.adapter.make_engine('explicit-chat')
+        client.assert_called_once_with(FIXTURE_KEY)
+        args = engine.call_args.args
+        self.assertEqual(args[3], 'explicit-chat')
+        self.assertEqual(args[2]('fixture price notice'), 'accept')
+        call = self.native_consent.call_args
+        self.assertEqual(call.args[0], 'fixture price notice')
+        self.assertIsNone(call.kwargs['remember_key'])
+        self.assertEqual(call.kwargs['surface'], 'fal-safe-cost')
+
+    def test_status_uses_recovery_only_and_never_generate(self):
+        engine = Mock()
+        engine.recover.return_value = {'success': False, 'error_type': 'generation_pending'}
+        with patch.object(self.adapter, 'make_engine', return_value=engine):
+            result = json.loads(self.ctx.tools['fal_safe_status']['handler']({'job_id': 'fixture-job'}))
+        self.assertEqual(result['error_type'], 'generation_pending')
+        engine.recover.assert_called_once_with('fixture-job', wait_seconds=0)
+        engine.generate.assert_not_called()
+
+
+if __name__ == '__main__':
+    unittest.main()

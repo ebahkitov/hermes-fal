@@ -1,0 +1,22 @@
+name: fal-safe
+version: 0.2.0
+description: FAL images, per-chat model controls and cost consent with mandatory safety filtering.
+author: ebahkitov
+license: MIT
+homepage: https://github.com/ebahkitov/hermes-fal
+requires_hermes: ">=1.0.0"
+kind: backend
+requires_env:
+  - FAL_KEY
+provides_tools:
+  - fal_safe_generate
+  - fal_safe_status
+config_schema:
+  api_key: {type: secret, env: FAL_KEY, label: "API-ключ FAL", description: "Хранится в защищённом окружении этого агента. Не передаётся в чат или Git."}
+  generation_model: {type: str, default: "fal-ai/flux-2/klein/9b", choices: ["fal-ai/flux-2/klein/9b", "fal-ai/flux-2/klein/9b/base", "fal-ai/flux-2"], label: "Модель по умолчанию"}
+  generation_quality: {type: str, default: fast, choices: [fast, balanced, high], label: "Качество по умолчанию", description: "fast — быстро, balanced — сбалансированно, high — высокое"}
+  generation_resolution: {type: int, default: 1024, label: "Длинная сторона, пикселей", description: "512, 768, 1024, 1152, 1536 или 2048"}
+  generation_aspect_ratio: {type: str, default: square, choices: [square, landscape, portrait], label: "Пропорции по умолчанию"}
+  generation_num_images: {type: int, default: 1, label: "Количество изображений", description: "От 1 до 4 за запрос"}
+  generation_output_format: {type: str, default: png, choices: [png, jpeg, webp], label: "Формат файла"}
+  generation_max_estimate_usd: {type: float, default: 0.02, label: "Порог оценки за запрос, $", description: "Блокирует более дорогую оценку. Не является лимитом биллинга FAL."}
