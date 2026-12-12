@@ -10,7 +10,7 @@ const transformed = original
   .replace(/^import React,.*from 'react'\r?\n/m, '')
   .replace(/^import \{[\s\S]*?\} from '@hermes\/plugin-sdk'\r?\n/m, '')
   .replace('export default {', 'const plugin = {')
-  + '\nglobalThis.testApi = { createSessionClient, createCatalogClient, quickModels, familyModels, createDraftPreview, billingView, modelSelectors, chooseModel, russianLabel, priceLabel, estimateLabel, validateValues, modelQualities, qualityLabel, qualityChoices, availableResolutions, availableRatios, availableCounts, availableFormats, imageSize, ratioLabel, resolutionLabel, FalPopover, nativeSettingsHref, FalSettingsPage, plugin };'
+  + '\nglobalThis.testApi = { FalPanel, createSessionClient, createCatalogClient, quickModels, familyModels, createDraftPreview, billingView, modelSelectors, chooseModel, russianLabel, priceLabel, estimateLabel, validateValues, modelQualities, qualityLabel, qualityChoices, availableResolutions, availableRatios, availableCounts, availableFormats, imageSize, ratioLabel, resolutionLabel, FalPopover, nativeSettingsHref, FalSettingsPage, plugin };'
 
 function bridgeFixture() {
   const state = { session: 'chat-a', profile: 'default', connection: 'computer-a', epoch: 1, busy: {} }
@@ -75,8 +75,16 @@ const catalog = [
   { id: 'fal-ai/flux-2', display: 'Flux 2', quality_steps: { fast: 20, balanced: 28, high: 40 },
     max_images: 4, aspect_ratios: ratioOptions, image_sizes: fluxSizes, output_formats: ['png', 'jpeg', 'webp'] }
 ]
-const snapshot = session => ({ settings: values, defaults: values, catalog, key_configured: true,
+const snapshot = session => ({ settings: values, defaults: values, catalog, key_configured: true, image_source:'fal',
   consent: 'required', session_id: session, version: 'fixture' })
+
+test('FAL badge is gray by default and blue only when opted in', () => {
+  const badge = options => api.FalPopover({open:false,...options}).props.children[0].props.children[0].props
+  assert.equal(badge({})['aria-pressed'],false)
+  assert.equal(badge({active:true})['aria-pressed'],true)
+  assert.equal(badge({active:true}).style.backgroundColor,'#1d4ed8')
+  assert.equal(badge({}).style.backgroundColor,'rgba(128,128,128,0.12)')
+})
 
 test('panel registers in supported composer surface and stays opt-in', () => {
   const registered = []
@@ -652,4 +660,50 @@ test('UI contains no API key storage or direct generation request', () => {
   // Error-code translations such as api_key_missing are safe labels, not key access.
   assert.equal(/localStorage|sessionStorage|FAL_KEY|\bapi_key\b|Authorization/.test(original), false)
   assert.equal(/queue\.fal\.run|fal\.run\//.test(original), false)
+})
+
+test('composer persists opt-in, respects busy state and clears stale blue on chat change', async () => {
+  const local = { ...sandbox, setTimeout, clearTimeout }
+  const fixture = bridgeFixture()
+  local.host = fixture.bridge
+  local.gatewayActivationEpoch = local.useGatewayActivationEpoch = fixture.epoch
+  const states = [], refs = [], effects = []
+  let i, j, mounted = false, mode = 'chat'
+  local.useValue = atom => atom?.get()
+  local.useState = initial => {
+    const k = i++
+    if (!(k in states)) states[k] = initial
+    return [states[k], v => { states[k] = typeof v === 'function' ? v(states[k]) : v }]
+  }
+  local.useRef = init => refs[j++] ??= {current:init}
+  local.useEffect = cb => { if (!mounted) effects.push(cb) }
+  fixture.bridge.request = async (method,params) => {
+    if (method === 'runtime.describe') return {capabilities:['plugin-rpc-v1']}
+    if (method.endsWith('settings.set')) {
+      assert.equal(params.scope,'chat')
+      assert.equal(params.session_id,'chat-a')
+      mode=params.image_source
+    }
+    return {...snapshot('chat-a'), image_source:mode}
+  }
+  vm.runInNewContext(transformed,local)
+  const render = () => { i=0;j=0;return local.testApi.FalPanel().props }
+  const source = p => p.children[0].props.children.flat(Infinity).find(x=>x?.props?.key==='source').props
+  const first=render()
+  mounted=true
+  effects.forEach(cb=>cb())
+  await new Promise(resolve=>setImmediate(resolve))
+  first.onOpenChange(true)
+  assert.equal(render().active,false)
+  assert.equal(source(render()).value,'chat')
+  await source(render()).onChange('fal')
+  assert.equal(render().active,true)
+  fixture.state.busy['chat-a']=true
+  assert.equal(source(render()).disabled,true)
+  fixture.state.busy['chat-a']=false
+  await source(render()).onChange('chat')
+  assert.equal(render().active,false)
+  await source(render()).onChange('fal')
+  fixture.state.session='chat-b'
+  assert.equal(render().active,false)
 })

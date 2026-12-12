@@ -1,5 +1,8 @@
 """FAL for Hermes: scoped settings, mandatory filtering, chat cost consent."""
 import json
+from .image_source import source,guide,native,image_request
+from collections import OrderedDict
+from threading import RLock
 from pathlib import Path
 from agent.image_gen_provider import ImageGenProvider
 from agent.secret_scope import get_secret
@@ -77,15 +80,82 @@ class FalSafeProvider(ImageGenProvider):
             return failure('interactive_chat_required', inference_submitted=False)
         if not self.is_available():
             return failure('missing_FAL_KEY', inference_submitted=False)
-        return make_engine().generate(prompt, aspect_ratio, **kwargs)
+        session=chat_identity()
+        if source(data_directory(),session)!='fal':
+            return failure('fal_disabled_for_chat',inference_submitted=False)
+        if kwargs.get('reference_image_urls') or kwargs.get('image_url') or kwargs.get('upscale'):
+            return failure('use_fal_safe_generate_with_saved_settings',inference_submitted=False)
+        settings=self.preferences().effective(session)
+        if aspect_ratio and aspect_ratio!=settings['aspect_ratio']:
+            return failure('chat_settings_mismatch',inference_submitted=False)
+        from approval.context import _approval_tool_call_id
+        return make_engine(session).generate(prompt,settings=settings,request_token=_approval_tool_call_id.get() or None)
 
 
 def register(ctx):
-    ctx.register_image_gen_provider(FalSafeProvider())
+    provider=FalSafeProvider()
     ctx.register_skill('fal-images', Path(__file__).parent / 'skills' / 'fal-images' / 'SKILL.md',
                        description='Создание изображений FAL с настройками текущего чата.')
     def preferences():
         return Preferences(data_directory(), ctx, Journal(data_directory()), key_available)
+
+    provider.preferences=preferences
+    ctx.register_image_gen_provider(provider)
+    turns=OrderedDict()
+    lock=RLock()
+    def before(user_message='',session_id='',turn_id='',task_id='',**kw):
+        ident=turn_id or task_id or session_id
+        with lock:
+            turns.pop(ident,None)
+        if not image_request(user_message):return
+        try:sid=chat_identity()
+        except Exception:sid=session_id
+        mode=source(data_directory(),sid)
+        with lock:
+            turns[ident]=mode
+            if len(turns)>512:turns.popitem(last=False)
+        return guide(mode)
+
+    def guard(tool_name='',session_id='',turn_id='',task_id='',**kw):
+        with lock:mode=turns.get(turn_id or task_id or session_id)
+        if not mode:return
+        target='chat_image_generate' if mode=='chat' else 'fal_safe_generate'
+        if tool_name in (target,'clarify','vision_analyze','fal_safe_status','tool_search','tool_describe'):return
+        if tool_name=='tool_call':
+            args=kw.get('args') or {}
+            calls=args.get('calls') if isinstance(args,dict) else None
+            if isinstance(calls,list) and len(calls)==1 and isinstance(calls[0],dict) and calls[0].get('name')==target:return
+        if tool_name:
+            return dict(action='block',message=guide(mode)['context'])
+
+    def image_tools(request,session_id='',turn_id='',task_id='',**kw):
+        with lock:mode=turns.get(turn_id or task_id or session_id)
+        if not mode or not isinstance(request.get('tools'),list):return
+        target='chat_image_generate' if mode=='chat' else 'fal_safe_generate'
+        allowed={target,'clarify','vision_analyze','fal_safe_status'}
+        tools=[tool for tool in request['tools'] if isinstance(tool,dict) and
+               (tool.get('name') or (tool.get('function') or {}).get('name')) in allowed]
+        if not any((t.get('name') or (t.get('function') or {}).get('name'))==target for t in tools):
+            tools.extend(t for t in request['tools'] if isinstance(t,dict) and
+                (t.get('name') or (t.get('function') or {}).get('name')) in {'tool_search','tool_describe','tool_call'})
+        return {'request':dict(request,tools=tools),'source':'fal-safe','reason':'chat image source'}
+    ctx.register_middleware('llm_request',image_tools)
+    ctx.register_hook('pre_llm_call',before)
+    ctx.register_hook('pre_tool_call',guard)
+
+    def via_chat(args,**kw):
+        if not interactive_chat_allowed() or source(data_directory(),chat_identity())!='chat':
+            return json.dumps(failure('chat_image_mode_required',inference_submitted=False))
+        from agent.image_gen_registry import get_provider,list_providers,get_active_provider
+        try:
+            return json.dumps(native(args,get_provider,list_providers,getattr(get_active_provider(),'name',None)),ensure_ascii=False)
+        except Exception:return json.dumps(failure('chat_image_unknown_do_not_retry'))
+
+    description='Create one image via the available Hermes image provider in chat mode. ChatGPT preferred. Include typography in the prompt. No FAL fallback. References must be explicit user image attachments.'
+    ctx.register_tool(name='chat_image_generate',toolset='fal_safe',handler=via_chat,description=description,
+        schema={'name':'chat_image_generate','description':description,'parameters':{'type':'object','additionalProperties':False,
+        'properties':{'prompt':{'type':'string'},'aspect_ratio':{'type':'string','enum':['square','portrait','landscape']},
+        'reference_images':{'type':'array','maxItems':16,'items':{'type':'string'}}},'required':['prompt']}})
 
     def generate(args, **kwargs):
         if not interactive_chat_allowed():
@@ -93,6 +163,8 @@ def register(ctx):
         if not key_available():
             return json.dumps(failure('missing_FAL_KEY', inference_submitted=False))
         session = chat_identity()
+        if source(data_directory(),session)!='fal':
+            return json.dumps(failure('fal_disabled_for_chat',inference_submitted=False))
         settings = preferences().effective(session)
         try:
             from approval.context import _approval_tool_call_id
@@ -108,6 +180,10 @@ def register(ctx):
                 return json.dumps(failure('reference_image_unavailable_or_unsafe',inference_submitted=False))
         result = make_engine(session).generate(args.get('prompt'), settings=settings, request_token=request_token,
                                                requested_resolution=args.get('requested_resolution'), **extra)
+        if result.get('error_type')=='estimate_http_413':
+            result['display_hint']=('FAL rejected the price estimate before inference. Do not retry or remove references. '
+                                    'Ask for smaller JPEG attachments or suggest switching to ChatGPT in the FAL panel. '
+                                    'Do not claim a verified billing outcome.')
         if result.get('success'):
             result['display_hint'] = 'Display only the generated images. Do not append request IDs, safety flags, dimensions or diagnostic captions unless asked. Do not claim a visual inspection you did not perform.'
             if result.get('size_matches_request') is False:
@@ -138,6 +214,10 @@ def register(ctx):
                                'required': ['job_id'], 'additionalProperties': False}})
 
     def enrich(snapshot):
+        snapshot['image_source']=source(data_directory(),snapshot['session_id'])
+        if snapshot['image_source']=='chat':
+            snapshot['enabled_ids']=[]
+            return snapshot
         try:
             remote=catalog_service().snapshot()
             snapshot['enabled_ids']=remote['enabled_ids']
@@ -154,6 +234,14 @@ def register(ctx):
     def get_settings(params, *, session_id, **kwargs):
         return enrich(preferences().snapshot(session_id))
     def set_settings(params, *, session_id, **kwargs):
+        if 'image_source' in params:
+            mode=params['image_source']
+            if mode not in ('chat','fal') or params.get('scope')!='chat':raise ValueError('invalid_image_source')
+            pref=preferences()
+            if source(data_directory(),session_id)!=mode:
+                pref.journal.revoke_consent(canonical_session(session_id))
+                source(data_directory(),session_id,mode)
+            return enrich(pref.snapshot(session_id))
         return enrich(preferences().set(session_id, params.get('values'), params.get('scope', 'chat')))
     def reset_settings(params, *, session_id, **kwargs):
         return enrich(preferences().reset(session_id))
@@ -161,6 +249,8 @@ def register(ctx):
         return enrich(preferences().revoke(session_id))
     def preview_settings(params, *, session_id, **kwargs):
         canonical_session(session_id)
+        if source(data_directory(),session_id)!='fal':
+            return {'session_id':session_id,'price_preview':None,'price_error':'fal_disabled_for_chat'}
         values=params.get('values')
         if not isinstance(values,dict):
             raise ValueError('Не выбраны параметры для оценки.')

@@ -1,16 +1,20 @@
 name: fal-safe
-version: 0.3.0
+version: 0.4.0
 description: FAL images, per-chat model controls and cost consent with mandatory safety filtering.
 author: ebahkitov
 license: MIT
 homepage: https://github.com/ebahkitov/hermes-fal
 requires_hermes: ">=1.0.0"
 kind: backend
-requires_env:
-  - FAL_KEY
+provides_middleware:
+  - llm_request
+provides_hooks:
+  - pre_llm_call
+  - pre_tool_call
 provides_tools:
   - fal_safe_generate
   - fal_safe_status
+  - chat_image_generate
 config_schema:
   api_key: {type: secret, env: FAL_KEY, label: "API-ключ FAL", description: "Хранится в защищённом окружении этого агента. Не передаётся в чат или Git."}
   billing_api_key: {type: secret, env: FAL_BILLING_KEY, label: "API-ключ FAL Billing (необязательно)", description: "Отдельный ключ только для чтения фактических списаний. Введите вручную; ключ генерации остаётся отдельным."}

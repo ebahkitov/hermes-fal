@@ -11,6 +11,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+from .budget import reserve_budget
 from .pricing import preflight, input_estimate, PreflightError
 from .catalog import DEFAULT_SETTINGS, MODEL_BY_ID, dimensions, normalize_settings, resolve_settings
 from .multimodal import prepare_generation
@@ -139,6 +140,10 @@ class Client:
         return result
 
 
+class BudgetExceeded(Exception):
+    pass
+
+
 class Journal:
     def __init__(self, directory):
         directory = Path(directory)
@@ -201,6 +206,14 @@ class Journal:
             changed = db.execute('INSERT OR IGNORE INTO jobs VALUES (?, ?)',
                                  (job_id, json.dumps(record))).rowcount
             if changed:
+                if (self.path.parent / 'budget-1usd.enabled').is_file():
+                    quote = record.get('quote', {})
+                    try:
+                        allowed = reserve_budget(db, job_id, quote.get('planning_usd', quote.get('estimated_usd')))
+                    except ValueError:
+                        allowed = False
+                    if not allowed:
+                        raise BudgetExceeded()
                 db.execute('INSERT INTO unresolved VALUES (?, ?)', (record['payload_hash'], job_id))
         return bool(changed)
 
@@ -235,6 +248,8 @@ class Engine:
         if settings is not None and not isinstance(settings, dict):
             return failure('invalid_settings', inference_submitted=False)
         try:
+            if settings is not None and not isinstance(settings,dict):
+                return failure('invalid_settings',inference_submitted=False)
             effective = dict(settings or {})
             if model is not None:
                 effective['model'] = model
@@ -265,6 +280,8 @@ class Engine:
         count = settings['num_images']
         steps = prepared['steps']
         payload = {**prepared['payload'], 'sync_mode': False}
+        if (self.journal.path.parent/'budget-1usd.enabled').is_file() and payload.get('enable_safety_checker') is not True:
+            return failure('test_mode_requires_explicit_safety_checker', inference_submitted=False)
         if request_token is not None and (not isinstance(request_token, str) or not request_token or len(request_token) > 512):
             return failure('invalid_request_token', inference_submitted=False)
         identity = ['tool_call', self.session, request_token] if request_token is not None else [self.session, model, payload]
@@ -330,7 +347,11 @@ class Engine:
                   'num_images': count, 'settings': settings, 'session': self.session,
                   'consent_profile': profile_hash, 'consent_revision': revision}
         # Durable reservation before POST; concurrent retries cannot both submit.
-        if not self.journal.reserve(digest, record):
+        try:
+            reserved = self.journal.reserve(digest, record)
+        except BudgetExceeded:
+            return failure('local_budget_exhausted_or_invalid', inference_submitted=False)
+        if not reserved:
             prior_job = self.journal.unresolved(payload_hash)
             existing = self.journal.get(digest)
             if request_token is not None and existing and existing['payload_hash'] != payload_hash:
