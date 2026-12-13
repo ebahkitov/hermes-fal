@@ -56,7 +56,7 @@ def interactive_chat_allowed():
 def make_engine(session=None):
     from approval.prompt import request_elicitation_consent
     def consent(notice):
-        return request_elicitation_consent(notice, 'Расходы на изображения в этом чате',
+        return request_elicitation_consent(notice, 'Расходы FAL в этом чате',
             title='Разрешить генерацию с этими параметрами?', surface='fal-safe-cost', remember_key=None)
     return Engine(Client(get_secret('FAL_KEY') or ''), Journal(data_directory()),
                   consent, session or chat_identity())
@@ -111,10 +111,18 @@ def register(ctx):
         ident=turn_key(session_id, turn_id, task_id)
         with lock:
             turns.pop(ident,None)
-        if not image_request(user_message):return
+        import re
+        video = isinstance(user_message, str) and re.search(
+            r'(?i)^(?:пожалуйста[, ]+|please )?(?:создай|сгенерируй|сделай|generate|create|make)\s+(?:a |an |короткое |short )?(?:видео|ролик|video)\b',
+            user_message.strip())
+        if not video and not image_request(user_message):return
         try:sid=chat_identity()
         except Exception:sid=session_id
         mode=source(data_directory(),sid)
+        if video:
+            if mode != 'fal':
+                return {'context':'FAL video is off. Ask the user to enable FAL in this chat. No paid fallback.'}
+            mode='video'
         with lock:
             turns[ident]=mode
             if len(turns)>512:turns.popitem(last=False)
@@ -175,6 +183,12 @@ def register(ctx):
             request_token = _approval_tool_call_id.get() or None
         except (ImportError, AttributeError):
             request_token = None
+        if args.get('media', 'image') == 'video':
+            if set(args) - {'prompt', 'media'}:
+                return json.dumps(failure('video_text_only', inference_submitted=False))
+            return json.dumps(make_engine(session).video(args.get('prompt'), settings['max_estimate_usd'], request_token))
+        if args.get('media', 'image') != 'image':
+            return json.dumps(failure('invalid_media', inference_submitted=False))
         extra={}
         if args.get('reference_images') or args.get('mask_image'):
             try:
@@ -195,11 +209,13 @@ def register(ctx):
         return json.dumps(result, ensure_ascii=False)
 
     ctx.register_tool(name='fal_safe_generate', toolset='fal_safe', handler=generate, requires_env=['FAL_KEY'],
-        description='Create FAL images using saved chat settings, mandatory safety and chat cost consent.', emoji='🎨',
+        description='Create a short Wan video from text or FAL images using saved chat settings, mandatory safety and chat cost consent.', emoji='🎨',
         schema={'name': 'fal_safe_generate',
-                'description': 'Generate or edit images using saved FAL settings for THIS chat. Include reference_images ONLY from images explicitly attached/identified by the user for this request. Safety always ON. First use asks for human cost consent; same settings and tariff reuse that chat consent. Model, quality, size, references count or output count changes require confirmation again. No hidden retries: use fal_safe_status. No upscale. Display images without technical captions.',
+                'description': 'For explicit video requests use media=video with prompt only. Otherwise generate or edit images using saved FAL settings for THIS chat. Include reference_images ONLY from images explicitly attached/identified by the user for this request. Safety always ON. First use asks for human cost consent; same settings and tariff reuse that chat consent. Model, quality, size, references count or output count changes require confirmation again. No hidden retries: use fal_safe_status. No upscale. Display images without technical captions.',
                 'parameters': {'type': 'object', 'properties': {
                     'prompt': {'type': 'string', 'minLength': 1, 'maxLength': 4000},
+                    'media': {'type':'string','enum':['image','video'],
+                              'description':'Default image. Only for explicit text-to-video requests use video (Wan, 580p, 16:9, 81 frames, prompt only).'},
                     'requested_resolution': {'type': 'integer', 'minimum': 512, 'maximum': 16384,
                         'description': 'Size ONLY when explicitly requested (8K=8192; Nano uses native pixel-area tiers). Never omit or shrink to fit settings. Unsupported sizes stop without payment.'},
                     'reference_images': {'type':'array','maxItems':16,'items':{'type':'string','maxLength':4096},
@@ -216,6 +232,14 @@ def register(ctx):
         schema={'name': 'fal_safe_status', 'description': 'Read an existing FAL job; never generates or charges again.',
                 'parameters': {'type': 'object', 'properties': {'job_id': {'type': 'string'}},
                                'required': ['job_id'], 'additionalProperties': False}})
+
+    def studio(params, *, session_id, **kwargs):
+        from .studio import run
+        sid = canonical_session(session_id)
+        if source(data_directory(), sid) != 'fal':
+            raise ValueError('fal_disabled_for_chat')
+        return run(Journal(data_directory()), sid, params, get_secret('FAL_KEY') or '')
+    ctx.register_rpc('studio', studio)
 
     def enrich(snapshot):
         snapshot['image_source']=source(data_directory(),snapshot['session_id'])

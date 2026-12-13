@@ -63,6 +63,16 @@ class DiscoveryTests(unittest.TestCase):
                    'contractvalidator':lambda endpoint,schema:{'properties':{'quality':{'enum':['low']}}}, **kwargs}
         return discovery.Discovery(self.directory, lambda: 'fixture-key-not-real', **options)
 
+    def test_generation_only_endpoint_is_not_an_editor(self):
+        endpoint = 'fal-ai/flux/schnell'
+        self.fetch.rows.append(model(endpoint, 'text-to-image'))
+        self.supported[endpoint] = dict(display='Schnell', editing=False)
+        result = self.open_service().snapshot(refresh=True)
+        row = next(item for item in result['models'] if item['id']==endpoint)
+        self.assertTrue(row['supported'])
+        self.assertIsNone(row['edit_endpoint'])
+        self.assertEqual(list(row['provider_options']), ['generate'])
+
     def test_only_generation_edit_pairs_appear_and_new_models_start_unselected(self):
         result = self.service.snapshot()
         rows = {row['id']: row for row in result['models']}

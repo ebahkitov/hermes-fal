@@ -707,3 +707,18 @@ test('composer persists opt-in, respects busy state and clears stale blue on cha
   fixture.state.session='chat-b'
   assert.equal(render().active,false)
 })
+
+test('studio binds gallery and budget to the active chat', async () => {
+  const f = bridgeFixture()
+  f.bridge.profileRoutes = async () => [{connectionId:'computer-a',profile:'default',targetProfile:'default'}]
+  f.bridge.requestProfile = async (route, method, params) => {
+    assert.equal(method,'plugin.fal-safe.studio')
+    assert.equal(params.session_id,'chat-a')
+    return {session_id:'other-chat', items:[]}
+  }
+  const client=api.createSessionClient(f.bridge,f.epoch)
+  const scope=client.capture()
+  await assert.rejects(client.studio(scope,{action:'list',session_id:'spoof'}),e=>e.code==='invalid_snapshot')
+  f.state.session='chat-b'
+  await assert.rejects(client.studio(scope,{action:'options',cap:0}),e=>e.code==='stale')
+})

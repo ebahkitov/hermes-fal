@@ -120,6 +120,15 @@ class AdapterTests(unittest.TestCase):
     def generation(self, args):
         return json.loads(self.ctx.tools['fal_safe_generate']['handler'](args))
 
+    def test_video_routes_only_on_request(self):
+        before = self.ctx.hooks['pre_llm_call']
+        with patch.object(self.adapter, 'chat_identity', return_value='clip'):
+            self.assertIn('off', before(user_message='Создай видео',session_id='clip')['context'])
+            self.adapter.source(self.adapter.data_directory(), 'clip', 'fal')
+            result = before(user_message='Создай короткое видео',session_id='clip')
+            self.assertIn('media=video', result['context'])
+            self.assertIsNone(before(user_message='Как сделать видео?',session_id='clip'))
+
     def test_same_turn_id_does_not_mix_chats(self):
         before = self.ctx.hooks['pre_llm_call']
         guard = self.ctx.hooks['pre_tool_call']
@@ -143,7 +152,7 @@ class AdapterTests(unittest.TestCase):
         self.assertEqual(set(self.ctx.hooks), {'pre_llm_call','pre_tool_call'})
         self.assertEqual(set(self.ctx.middleware), {'llm_request'})
         self.assertEqual(set(self.ctx.rpcs), {
-            'settings.get', 'settings.set', 'settings.reset', 'settings.revoke','settings.preview','catalog.get','catalog.set','billing.get'})
+            'settings.get', 'settings.set', 'settings.reset', 'settings.revoke','settings.preview','catalog.get','catalog.set','billing.get','studio'})
         self.assertEqual(len(self.ctx.providers), 1)
         self.assertEqual(self.ctx.providers[0].name, 'fal-safe')
         self.assertEqual(len(self.ctx.skills), 1)
@@ -155,7 +164,7 @@ class AdapterTests(unittest.TestCase):
         self.assertEqual(entry['toolset'], 'fal_safe')
         self.assertEqual(entry['requires_env'], ['FAL_KEY'])
         schema = entry['schema']['parameters']
-        self.assertEqual(set(schema['properties']), {'prompt', 'requested_resolution','reference_images','mask_image'})
+        self.assertEqual(set(schema['properties']), {'prompt', 'requested_resolution','reference_images','mask_image','media'})
         self.assertEqual(schema['required'], ['prompt'])
         self.assertIs(schema['additionalProperties'], False)
         self.assertEqual(schema['properties']['prompt']['maxLength'], 4000)

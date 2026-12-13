@@ -19,7 +19,11 @@ import urllib.request
 TTL_SECONDS = 12 * 60 * 60
 API_ROOT = 'https://api.fal.ai/v1/'
 MAX_RESPONSE_BYTES = 2 * 1024 * 1024
+GENERATE_ONLY = frozenset({'fal-ai/flux/schnell', 'fal-ai/flux/dev', 'fal-ai/flux/krea',
+                           'fal-ai/z-image/turbo', 'fal-ai/qwen-image', 'fal-ai/flux-2',
+                           'fal-ai/flux-2/klein/9b/base'})
 KNOWN_PAIRS = {
+    **dict.fromkeys(GENERATE_ONLY),
     'google/nano-banana-3': 'google/nano-banana-3/edit',
     'openai/gpt-image-2.6/sunburst/text-to-image': 'openai/gpt-image-2.6/sunburst/edit',
     'openai/gpt-image-2.6/flare/text-to-image': 'openai/gpt-image-2.6/flare/edit',
@@ -33,7 +37,7 @@ KNOWN_PAIRS = {
 DEFAULT_ENABLED_IDS = (
     'google/nano-banana-3',
     'openai/gpt-image-2.6/sunburst/text-to-image',
-    'openai/gpt-image-2.6/flare/text-to-image',
+    'fal-ai/flux/schnell',
     'bytedance/seedream/v5/pro/text-to-image',
     'fal-ai/flux-2/klein/9b',
 )
@@ -126,6 +130,8 @@ def family(model_id):
         return 'Seedream'
     if model_id.startswith('fal-ai/flux-2/klein/'):
         return 'FLUX.2 klein'
+    if model_id in GENERATE_ONLY:
+        return model_id.split('/')[-1].upper()
     return None
 
 
@@ -167,7 +173,7 @@ def _supported_models():
     # Import lazily: the metadata reader must not initialize the Hermes plugin.
     from .catalog import MODEL_BY_ID
     return {key: value for key, value in MODEL_BY_ID.items()
-            if key in KNOWN_PAIRS and value.get('editing') is True}
+            if key in GENERATE_ONLY or (key in KNOWN_PAIRS and value.get('editing') is True)}
 
 
 class Discovery:
@@ -223,6 +229,12 @@ class Discovery:
     def _refresh(self, key):
         with ThreadPoolExecutor(max_workers=4) as executor:
             pages = list(executor.map(lambda query: self._pages(query, key), QUERIES))
+        extra = sorted(set(self._supported()).intersection(GENERATE_ONLY))
+        if extra:
+            page = self.fetch('models', {'endpoint_id': extra, 'status': 'active', 'limit': 100}, key)
+            if not isinstance(page.get('models'), list):
+                raise DiscoveryError('invalid_catalog_shape')
+            pages.append(page['models'])
         metadata = {}
         for page in pages:
             for item in page:
@@ -232,6 +244,8 @@ class Discovery:
                 if not isinstance(info, dict) or info.get('status') != 'active':
                     continue
                 model_id = item['endpoint_id']
+                if model_id in GENERATE_ONLY and model_id not in extra:
+                    continue
                 if family(model_id) is None or info.get('category') not in ('text-to-image', 'image-to-image', 'image-editing'):
                     continue
                 metadata[model_id] = {'id': model_id, 'display': str(info.get('display_name') or model_id)[:200],
@@ -245,10 +259,12 @@ class Discovery:
                 candidates.insert(0, model_id[:-len('/text-to-image')] + '/edit')
             edit = next((candidate for candidate in candidates if candidate in metadata
                          and metadata[candidate]['category'] in ('image-to-image', 'image-editing')), None)
-            if edit:
+            if model_id in GENERATE_ONLY:
+                edit = None
+            if edit or model_id in GENERATE_ONLY:
                 models.append({**info, **hierarchy(model_id), 'generate_endpoint': model_id,
                                'edit_endpoint': edit})
-        ids = sorted({endpoint for row in models for endpoint in (row['id'], row['edit_endpoint'])})
+        ids = sorted({endpoint for row in models for endpoint in (row['id'], row['edit_endpoint']) if endpoint})
         prices, price_error = {}, None
         for start in range(0, len(ids), 50):
             try:
@@ -285,6 +301,8 @@ class Discovery:
             options, hashes = {}, {}
             try:
                 for mode, endpoint in (('generate',row['generate_endpoint']),('edit',row['edit_endpoint'])):
+                    if mode == 'edit' and row['id'] in GENERATE_ONLY:
+                        continue
                     schema = self.contractloader(endpoint)
                     options[mode] = self.contractvalidator(endpoint, schema)
                     if not isinstance(options[mode], dict):
@@ -318,7 +336,7 @@ class Discovery:
                     row['price_preview_error'] = 'price_preview_unavailable'
             with ThreadPoolExecutor(max_workers=4) as executor:
                 list(executor.map(preview, selected))
-        result = {'models': sorted(models, key=lambda row: (row['family'], row['display'].casefold(), row['id'])),
+        result = {'generation_only': 2, 'models': sorted(models, key=lambda row: (row['family'], row['display'].casefold(), row['id'])),
                   'updated_at': self.clock(), 'price_error': price_error}
         self._write('cache', result)
         return result
@@ -332,6 +350,8 @@ class Discovery:
         expired = cached['updated_at'] is None or self.clock() - cached['updated_at'] >= TTL_SECONDS
         # A cache produced before live contract validation is not sufficient to enable adapters.
         if any(row['id'] in supported and 'contract_verified' not in row for row in cached['models']):
+            expired = True
+        if cached.get('generation_only') != 2 and set(supported).intersection(GENERATE_ONLY):
             expired = True
         if refresh or expired:
             try:

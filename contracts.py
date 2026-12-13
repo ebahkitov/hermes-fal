@@ -4,7 +4,8 @@ import json
 import urllib.request
 import urllib.parse
 
-_FIELDS = {'quality','reasoning_effort','thinking_level','resolution','aspect_ratio','output_format','num_images',
+VIDEO = 'fal-ai/wan/v2.2-5b/text-to-video'
+_FIELDS = {'num_frames','frames_per_second','enable_output_safety_checker','quality','reasoning_effort','thinking_level','resolution','aspect_ratio','output_format','num_images',
            'image_urls','mask_url','image_size','enable_safety_checker','safety_tolerance','limit_generations',
            'enhance_prompt_mode','prompt','sync_mode','num_inference_steps'}
 _STRING_KEYS = {'type'}
@@ -20,7 +21,7 @@ def validate_contract(endpoint, schema):
     """
     from .catalog import MODEL_CATALOG, MODEL_CONTRACTS
     allowed = {e for row in MODEL_CATALOG for e in (row['id'],row.get('edit_endpoint')) if e}
-    if endpoint not in allowed or not isinstance(schema,dict):
+    if (endpoint != VIDEO and endpoint not in allowed) or not isinstance(schema,dict):
         raise ValueError('unsupported_contract_endpoint')
     expected_title = 'Queue OpenAPI for '+endpoint
     if schema.get('info',{}).get('title') != expected_title:
@@ -69,6 +70,13 @@ def validate_contract(endpoint, schema):
     required=inputs[0].get('required',[])
     if not isinstance(required,list) or any(not isinstance(v,str) for v in required):
         raise ValueError('invalid_contract_required')
+    if endpoint == VIDEO:
+        for field in ('enable_safety_checker', 'enable_output_safety_checker'):
+            if properties.get(field, {}).get('type') != 'boolean':
+                raise ValueError('contract_safety_changed')
+        if set(required) - {'prompt'}:
+            raise ValueError('contract_requires_unsupported_input')
+        return dict(required=required, properties=properties)
     baseline=MODEL_CONTRACTS.get(endpoint,{})
     # An unexpected new required argument cannot be supplied by this adapter.
     if set(required)-set(baseline.get('required',[])):
@@ -104,7 +112,7 @@ def load_live_contract(endpoint):
     # Endpoint allowlisting happens before network; no credential is sent here.
     from .catalog import MODEL_CATALOG
     allowed={value for row in MODEL_CATALOG for value in (row['id'],row.get('edit_endpoint')) if value}
-    if endpoint not in allowed:
+    if endpoint != VIDEO and endpoint not in allowed:
         raise ValueError('unsupported_contract_endpoint')
     url='https://fal.ai/api/openapi/queue/openapi.json?'+urllib.parse.urlencode({'endpoint_id':endpoint})
     with urllib.request.build_opener(NoRedirect()).open(url,timeout=30) as reply:

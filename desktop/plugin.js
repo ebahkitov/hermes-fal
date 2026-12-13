@@ -149,6 +149,13 @@ function createSessionClient(bridge, epoch) {
   }
   return {
     capture, current, busy,
+    async studio(scope, params) {
+      assertCurrent(scope)
+      const result = await requestScoped(bridge, scope, `plugin.${PLUGIN}.studio`, {...params, session_id:scope.session}, current)
+      assertCurrent(scope)
+      if (!result || result.session_id !== scope.session) throw fault('invalid_snapshot')
+      return result
+    },
     async preview(scope, values) {
       assertCurrent(scope)
       const result = await requestScoped(bridge, scope, `plugin.${PLUGIN}.settings.preview`, { session_id: scope.session, values }, current)
@@ -463,6 +470,214 @@ function nativeSettingsHref(profile) {
   return url.pathname + url.search
 }
 
+const studioRow = { display: 'flex', flexWrap: 'wrap', gap: 7, alignItems: 'center' }
+const studioStack = { display:'grid', gap:10, minWidth:0, paddingBlock:8 }
+function studioButton(label, fn, disabled = false) {
+  return h('button', { type:'button', onClick:fn, disabled, style:{ border:'1px solid currentColor',
+    borderRadius:8, padding:'5px 9px', background:'transparent', color:'inherit', cursor:disabled?'default':'pointer' } }, label)
+}
+
+function LocalEditor({ initial }) {
+  const canvas = useRef(null)
+  const bitmap = useRef(null)
+  const anchor = useRef(null)
+  const [url,setUrl] = useState(initial || '')
+  const [box,setBox] = useState(null)
+  const [turn,setTurn] = useState(0)
+  const [border,setBorder] = useState(0)
+  const [zoom,setZoom] = useState(1)
+  const [fill,setFill] = useState('#ffffff')
+  const [erase,setErase] = useState(false)
+  const [light,setLight] = useState(100)
+  const [contrast,setContrast] = useState(100)
+  const [original,showOriginal] = useState(false)
+  const [error,setError] = useState('')
+  const [loaded,setLoaded] = useState(0)
+  useEffect(() => {
+    if (!url) return
+    setLoaded(0)
+    const img = new Image()
+    let alive = true
+    if (url.startsWith('https:')) img.crossOrigin = 'anonymous'
+    bitmap.current = null
+    setBox(null)
+    setError('')
+    img.onload = () => {
+      if (!alive) return
+      if (img.width * img.height > 24000000) return setError('Для редактора выберите изображение до 24 Мп.')
+      bitmap.current = img
+      setLoaded(n => n+1)
+    }
+    img.onerror = () => { if (alive) setError('Откройте скачанный файл с диска. Ссылка могла устареть.') }
+    img.src = url
+    return () => { alive=false; if (url.startsWith('blob:')) URL.revokeObjectURL(url) }
+  },[url])
+  useEffect(() => {
+    const c = canvas.current, img = bitmap.current
+    if (!img || !c) return
+    c.width = turn%2 ? img.height : img.width
+    c.height = turn%2 ? img.width : img.height
+    const ctx = c.getContext('2d')
+    ctx.translate(c.width/2,c.height/2)
+    ctx.rotate(turn*Math.PI/2)
+    if (!original) ctx.filter = 'brightness('+light+'%) contrast('+contrast+'%)'
+    ctx.drawImage(img,-img.width/2,-img.height/2)
+  },[loaded,turn,light,contrast,original])
+  const point = e => {
+    const r = canvas.current.getBoundingClientRect()
+    return [(e.clientX-r.left)/r.width,(e.clientY-r.top)/r.height].map(n=>Math.max(0,Math.min(1,n)))
+  }
+  const save = mask => {
+    const c=canvas.current, out=document.createElement('canvas')
+    if (!bitmap.current) return
+    const [x,y,w,hgt] = box || [0,0,1,1]
+    out.width = mask || erase ? c.width : Math.max(1,Math.round(c.width*w))
+    out.height = mask || erase ? c.height : Math.max(1,Math.round(c.height*hgt))
+    const margin=mask?0:Math.round(Math.max(out.width,out.height)*border/100)
+    const scale=mask?1:zoom
+    const width=scale*(out.width+2*margin), height=scale*(out.height+2*margin)
+    if (width*height>32000000 || Math.max(width,height)>16384) {
+      setError('Экспорт превышает порог. Уменьшите масштаб или поля.')
+      return
+    }
+    out.width=width
+    out.height=height
+    const ctx=out.getContext('2d')
+    ctx.imageSmoothingQuality='high'
+    if (margin) {
+      ctx.fillStyle=fill
+      ctx.fillRect(0,0,width,height)
+    }
+    ctx.scale(scale,scale)
+    ctx.translate(margin,margin)
+    if (mask) {
+      ctx.fillStyle='black'
+      ctx.fillRect(0,0,c.width,c.height)
+      ctx.fillStyle='white'
+      ctx.fillRect(x*c.width,y*c.height,w*c.width,hgt*c.height)
+    } else {
+      const area=erase ? [0,0,1,1] : [x,y,w,hgt]
+      ctx.drawImage(c,area[0]*c.width,area[1]*c.height,area[2]*c.width,area[3]*c.height,
+        0,0,width/scale-2*margin,height/scale-2*margin)
+      if (erase && box) {
+        ctx.fillStyle=fill
+        ctx.fillRect(x*c.width,y*c.height,w*c.width,hgt*c.height)
+      }
+    }
+    setError('')
+    out.toBlob(blob=>{
+      if (!blob) return setError('Не удалось создать PNG.')
+      const a=document.createElement('a')
+      a.href=URL.createObjectURL(blob)
+      a.download=mask?'fal-mask.png':'fal-edit.png'
+      a.click()
+      setTimeout(()=>URL.revokeObjectURL(a.href),30000)
+    },'image/png')
+  }
+  return h('div',{style:studioStack},
+    h('strong',null,'Локальная правка · без оплаты'),
+    h('input',{type:'file',accept:'image/png,image/jpeg,image/webp',onChange:e=>{
+      const file=e.target.files[0]
+      if (file && ['image/png','image/jpeg','image/webp'].includes(file.type)) setUrl(URL.createObjectURL(file))
+    }}),
+    error && h('span',{role:'alert'},error),
+    h('div',{style:{position:'relative',display:loaded&&bitmap.current?'block':'none'}},
+      h('canvas',{ref:canvas,style:{display:'block',width:'100%',touchAction:'none',cursor:'crosshair'},
+        onPointerDown:e=>{anchor.current=point(e);e.currentTarget.setPointerCapture(e.pointerId);setBox(null)},
+        onPointerMove:e=>{
+          if (!anchor.current) return
+          const [x,y]=anchor.current,[a,b]=point(e)
+          if (Math.abs(x-a)>.01 && Math.abs(y-b)>.01) setBox([Math.min(x,a),Math.min(y,b),Math.abs(x-a),Math.abs(y-b)])
+        },onPointerUp:()=>{anchor.current=null},onPointerCancel:()=>{anchor.current=null}}),
+      box && h('div',{style:{position:'absolute',pointerEvents:'none',outline:'2px dashed white',background:'#2583ff35',
+        left:box[0]*100+'%',top:box[1]*100+'%',width:box[2]*100+'%',height:box[3]*100+'%'}})),
+    loaded>0 && bitmap.current && h('div',{style:studioStack},
+      'Выделите прямоугольник мышью. Сохраните фрагмент или маску с белой областью.',
+      ...[['Яркость',light,setLight],['Контраст',contrast,setContrast]].map(([label,v,set])=>
+        h('label',{key:label},label+' '+v+'% ',h('input',{type:'range',min:40,max:160,value:v,onChange:e=>set(Number(e.target.value))}))),
+      h('div',{style:studioRow},
+        h('label',null,'Поля '+border+'% ',h('input',{type:'range',min:0,max:35,value:border,onChange:e=>setBorder(Number(e.target.value))})),
+        h('input',{type:'color',value:fill,'aria-label':'Цвет заливки',onChange:e=>setFill(e.target.value)}),
+        h('label',null,h('input',{type:'checkbox',checked:erase,onChange:e=>setErase(e.target.checked)}),' Залить выделение вместо обрезки'),
+        h('label',null,h('input',{type:'checkbox',checked:zoom===2,onChange:e=>setZoom(e.target.checked?2:1)}),' Увеличить PNG в 2 раза при экспорте')),
+      h('div',{style:studioRow},studioButton('Повернуть',()=>{setTurn((turn+1)%4);setBox(null)}),
+        studioButton(original?'После':'До',()=>showOriginal(!original)),
+        studioButton('Сбросить',()=>{setTurn(0);setZoom(1);setBorder(0);setErase(false);setFill('#ffffff');setLight(100);setContrast(100);setBox(null);showOriginal(false)}),
+        studioButton(box&&!erase?'Скачать фрагмент':'Скачать PNG',()=>save(false)),studioButton('Маска PNG',()=>save(true),!box))))
+}
+
+function Studio({scope, models, disabled, apply, draft}) {
+  const [page,setPage]=useState(null)
+  const [offers,setOffers]=useState(null)
+  const [connected,setConnected]=useState(false)
+  const [pending,setPending]=useState(false)
+  const [error,setError]=useState('')
+  const [cap,setCap]=useState('')
+  const [remember,setRemember]=useState(false)
+  const [editor,setEditor]=useState(null)
+  const current=useRef(0)
+  useEffect(()=>()=>{current.current++},[])
+  const query=async (action,extra={})=>{
+    if (pending || disabled || !api.current(scope)) return
+    const n=++current.current
+    setPending(true)
+    setError('')
+    try {
+      const result=await api.studio(scope,{action,...extra})
+      if (n!==current.current || !api.current(scope)) return
+      if (action==='compare') {setOffers(result.offers);setConnected(result.configured)}
+      else {
+        setPage(result)
+        setCap(String(result.cap??''))
+        setRemember(result.remember)
+      }
+    } catch { if (n===current.current) setError('Нет ответа от FAL. Проверьте подключение и ключ этого профиля.') }
+    finally { if (n===current.current) setPending(false) }
+  }
+  const locked=pending||disabled
+  const select=(id,quality='fast')=>apply({...draft,model:id,quality,num_images:1,resolution:'auto',aspect_ratio:'square',output_format:'png'})
+  const presets=[['Экономия',null,'fast'],['Баланс',/klein|flux-2/i,'balanced'],['Фото',/krea|dev|flux-2/i,'high'],
+    ['Дизайн',/gpt|seedream|banana|qwen/i,'high'],['Высокое качество',/banana|seedream|flux-2|gpt/i,'high']]
+  return h('div',{style:studioStack},
+    h('div',{style:studioRow},studioButton('Проверить подключение и цены',()=>query('compare',{ids:models.map(m=>m.id)}),locked),
+      studioButton(page?'Скрыть галерею':'Галерея и бюджет',()=>page?setPage(null):query('list'),locked),
+      studioButton(editor===null?'Редактор':'Закрыть редактор',()=>setEditor(editor===null?'':null))),
+    pending && h('span',{role:'status'},'Проверяем данные…'),
+    error && h('span',{role:'alert'},error),
+    offers && h('div',{style:studioStack},
+      !connected && h('span',{role:'alert'},'В этом профиле нет ключа FAL. Добавьте его в настройках плагина.'),
+      connected && !offers.some(o=>o.price!=null) && h('span',{role:'alert'},'Проверка не прошла. Проверьте ключ, сеть и каталог моделей в настройках.'),
+      h('strong',null,'Есть оценка у '+offers.filter(o=>o.price!=null).length+' из '+offers.length+' моделей меню'),
+      'Один квадратный PNG, минимальный размер, быстрый режим. Цены с резервом. Выбор меняет черновик, проверьте итоговую цену ниже.',
+      h('div',{style:studioRow},...presets.map(([label,pattern,q])=>{
+        const row=offers.find(o=>o.price!=null && (!pattern || pattern.test(o.id)) && modelQualities(models.find(m=>m.id===o.id)).includes(q))
+        return h('span',{key:label},studioButton(label,()=>select(row.id,q),locked||!row))
+      })),
+      ...offers.map(o=>h('div',{key:o.id},studioButton(o.name+' · '+(o.price==null?'нет оценки':'$'+o.price),()=>select(o.id),locked||o.price==null))),
+      studioButton('Свернуть сравнение',()=>setOffers(null))),
+    editor!==null && h(LocalEditor,{key:editor,initial:editor}),
+    page && h('div',{style:studioStack},
+      h('strong',null,'Этот чат · резервы по UTC'),
+      'Сегодня $'+page.today+' · месяц $'+page.month+(page.cap==null?'':' · осталось $'+Math.max(0,page.cap-page.month).toFixed(4)),
+      h('label',null,'Порог на месяц, $ ',h('input',{type:'number',step:'0.001',min:0,max:10000,value:cap,placeholder:'Без порога',onChange:e=>setCap(e.target.value)})),
+      'Ноль блокирует новые запросы. Учитываются и спорные отправки. Фактический счёт может отличаться.',
+      h('label',null,h('input',{type:'checkbox',checked:remember,onChange:e=>setRemember(e.target.checked)}),' Хранить новые промпты локально'),
+      studioButton('Сохранить параметры галереи',()=>query('options',{cap:cap===''?null:Number(cap),remember}),locked||Number(cap)<0||Number(cap)>10000),
+      h('strong',null,'История · '+page.total),
+      ...page.items.map(item=>h('article',{key:item.job,style:studioStack},
+        h('div',{style:studioRow},studioButton(item.star?'★':'☆',()=>query('star',{job:item.job,star:!item.star}),locked),item.model),
+        ...item.urls.map(src=>h('div',{key:src,style:studioStack},
+          h(item.video?'video':'img',{src,controls:item.video,loading:'lazy',preload:'none',referrerPolicy:'no-referrer',alt:'Результат FAL',style:{width:'100%',maxHeight:220,objectFit:'contain'}}),
+          h('div',{style:studioRow},h('a',{href:src,target:'_blank',rel:'noreferrer noopener'},'Открыть оригинал'),
+            !item.video && studioButton('Править',()=>setEditor(src))))),
+        item.prompt && h('small',null,'Для повтора или вариации скопируйте промпт в чат и отправьте новый запрос.'),
+        item.prompt && h('textarea',{readOnly:true,value:item.prompt,onFocus:e=>e.target.select()}),
+        item.settings && studioButton('Вернуть параметры в черновик',()=>apply({...item.settings,max_estimate_usd:draft.max_estimate_usd}),locked))),
+      h('div',{style:studioRow},studioButton('Назад',()=>query('list',{offset:page.offset-12}),locked||!page.offset),
+        studioButton('Далее',()=>query('list',{offset:page.offset+12}),locked||page.offset+12>=page.total))),
+    h('small',null,'Для видео напишите в чате «Создай видео…». Wan 2.2 · 580p · 16:9 · один ролик с отдельным подтверждением.'))
+}
+
 function FalPanel() {
   const sessionId = useValue(host.state.focusedSessionId)
   const profile = useValue(host.state.focusedSessionProfile)
@@ -615,13 +830,27 @@ function FalPanel() {
     : 'FAL · параметры изображений'
   const controls = []
   if (draft && snapshot) {
-    controls.push(h(Choice, { key:'source', label:'Генерация изображений в этом чате', value:snapshot.image_source || 'chat',
+    controls.push(h(Choice, { key:'source', label:'Генерация в этом чате', value:snapshot.image_source || 'chat',
       disabled:disabled || dirty || !snapshot.image_source, onChange:value=>act('source',value),
       options:[{value:'chat',label:'Через чат · Авто'},{value:'fal',label:'Через выбранную модель FAL'}] }))
     if (dirty) controls.push(h('small',{key:'savefirst'},'Сохраните изменения перед сменой режима.'))
     if (snapshot.image_source !== 'fal') {
       controls.push(h('p',{key:'note'},'FAL выключен. Сначала используется ChatGPT. Если он недоступен, Hermes выберет другой подключённый генератор с поддержкой задачи. У него может быть свой тариф.'))
     } else {
+    if (scopeReady && expanded) controls.push(h(Studio, {
+      key:JSON.stringify([sessionId,profile,connection,activationEpoch,focusedOwner?.profile,focusedOwner?.connectionId,menuModels.map(m=>m.id)]),
+      scope:loadedScope.current, models:menuModels, disabled, draft,
+      apply:values=>{
+        if (disabled || !api.current(loadedScope.current)) return
+        try {
+          const checked=validateValues(values,catalog)
+          if (!menuModels.some(m=>m.id===checked.model && m.catalog_available!==false)) throw fault('invalid_model')
+          setError('')
+          setDraft(checked)
+          setMessage('Проверьте параметры и сохраните выбор.')
+        } catch {setError('Параметры недоступны. Проверьте избранные модели и доступные форматы.')}
+      }
+    }))
     controls.push(h('div', { key: 'price', style: { display: 'flex', flexDirection: 'column', gap: 4 } },
       h('strong', { role: 'status' }, previewLoading || !currentPreview ? 'Рассчитываем цену выбранных параметров…'
         : `${estimateLabel(currentPreview.price_preview)}${currentPreview.price_preview ? ` за запрос · ${draft.num_images} ${Number(draft.num_images) === 1 ? 'картинка' : 'картинки'}` : ''}`),

@@ -24,8 +24,11 @@ MAX_ESTIMATE_USD = 0.02
 QUEUE = 'https://queue.fal.run/'
 
 
+from .contracts import VIDEO
+
+
 def supported_endpoints():
-    return {endpoint for row in MODEL_BY_ID.values()
+    return {VIDEO} | {endpoint for row in MODEL_BY_ID.values()
             for endpoint in (row['id'], row.get('edit_endpoint')) if endpoint}
 
 
@@ -76,6 +79,11 @@ class Client:
         row = result['prices'][0]
         if row['currency'] != 'USD':
             raise SafeError('unsupported_billing_unit')
+        if model == VIDEO:
+            price = row['unit_price']
+            if row['unit'] != 'videos' or not 0 < price <= max_estimate_usd:
+                raise SafeError('video_tariff_unavailable_or_over_limit')
+            return dict(row, estimated_usd=price, planning_usd=price)
         if row['unit'] != 'megapixels':
             try:
                 quote = input_estimate(model, self.key, payload)
@@ -207,6 +215,9 @@ class Journal:
             changed = db.execute('INSERT OR IGNORE INTO jobs VALUES (?, ?)',
                                  (job_id, json.dumps(record))).rowcount
             if changed:
+                from .studio import check_limit
+                if not check_limit(db, record):
+                    raise BudgetExceeded()
                 if (self.path.parent / 'budget-1usd.enabled').is_file():
                     quote = record.get('quote', {})
                     try:
@@ -287,10 +298,33 @@ class Engine:
         except (ValueError, TypeError) as error:
             return failure(str(error) if isinstance(error, ValueError) else 'invalid_settings',
                            inference_submitted=False)
+        return self._submit(prepared, request_token, images, mask)
+
+    def video(self, prompt, limit, request_token=None):
+        if not self.session or self.session == 'default':
+            return failure('session_identity_required')
+        if not isinstance(prompt, str) or not prompt.strip() or len(prompt) > 4000:
+            return failure('invalid_prompt')
+        if type(limit) not in (int, float) or not .001 <= limit <= 10:
+            return failure('invalid_cost_limit')
+        settings = dict(aspect_ratio='16:9', resolution='580p', quality='standard',
+                        num_images=1, output_format='mp4', max_estimate_usd=limit)
+        payload = dict(prompt=prompt.strip(), resolution='580p', aspect_ratio='16:9',
+                       num_frames=81, frames_per_second=24, num_inference_steps=40,
+                       enable_safety_checker=True, enable_output_safety_checker=True)
+        return self._submit(dict(model=VIDEO, settings=settings, steps=40, payload=payload,
+                                 width=None, height=None, requires_nsfw_flags=False,
+                                 safety_policy='wan_input_output'), request_token, None, None)
+
+    def _submit(self, prepared, request_token, images, mask):
+        settings = prepared['settings']
+        width, height = prepared['width'], prepared['height']
         model, aspect_ratio = prepared['model'], settings['aspect_ratio']
         count = settings['num_images']
         steps = prepared['steps']
-        payload = {**prepared['payload'], 'sync_mode': False}
+        payload = dict(prepared['payload'])
+        if model != VIDEO:
+            payload['sync_mode'] = False
         if (self.journal.path.parent/'budget-1usd.enabled').is_file() and payload.get('enable_safety_checker') is not True:
             return failure('test_mode_requires_explicit_safety_checker', inference_submitted=False)
         if request_token is not None and (not isinstance(request_token, str) or not request_token or len(request_token) > 512):
@@ -323,11 +357,13 @@ class Engine:
                    'max_estimate_usd': settings['max_estimate_usd']}
         profile_hash = hashlib.sha256(json.dumps(profile, sort_keys=True).encode()).hexdigest()
         previous_profile, revision = self.journal.consent_state(self.session)
-        size_label = (f'{width}×{height}' if width and height else
+        size_label = 'Видео 580p, 16:9, 81 кадр, 24 кадра/с' if model == VIDEO else (f'{width}×{height}' if width and height else
                       ('0.5K' if settings['resolution']==512 else f'{settings["resolution"]//1024}K')+' (уровень площади)')
         price_label = (f'{quote["unit_price"]} USD/MP; {quote["rounded_megapixels"]} MP с округлением вверх'
                        if quote.get('unit')=='megapixels' else
                        f'Расчёт FAL по входным данным; резерв 2×: {quote.get("planning_usd")} USD')
+        if model == VIDEO:
+            price_label = f"{quote['unit_price']} USD за ролик"
         notice = (f'FAL: {count} шт.; оценка {quote["estimated_usd"]} USD за запрос.\n'
                   f'{size_label}, {settings["output_format"].upper()}; фильтр ВКЛЮЧЁН; без апскейла.\n'
                   f'Модель: {model}; качество: {settings["quality"]}'+(f', {steps} шагов' if steps else '')+'.\n'
@@ -339,7 +375,9 @@ class Engine:
                   'Каждый новый запрос оплачивается отдельно. При изменении параметров или тарифа '
                   'согласие будет запрошено снова. Автоматического повтора отправки нет.\n'
                   'Промпт (данные изображения):\n' + json.dumps(payload['prompt'], ensure_ascii=False))
-        needs_consent = previous_profile != profile_hash
+        if model == VIDEO:
+            notice = notice.split('Разрешить эту')[0] + 'Разрешить одно видео?\n' + json.dumps(payload['prompt'], ensure_ascii=False)
+        needs_consent = model == VIDEO or previous_profile != profile_hash
         if needs_consent and self.consent(notice) != 'accept':
             return failure('cost_consent_declined', inference_submitted=False)
         try:
@@ -357,6 +395,9 @@ class Engine:
                   'reference_count':len(images or []),
                   'num_images': count, 'settings': settings, 'session': self.session,
                   'consent_profile': profile_hash, 'consent_revision': revision}
+        from .studio import options
+        if options(self.journal, self.session)['remember']:
+            record['prompt'] = payload['prompt']
         # Durable reservation before POST; concurrent retries cannot both submit.
         try:
             reserved = self.journal.reserve(digest, record)
@@ -407,6 +448,20 @@ class Engine:
                 status = self.client.request('GET', status_url)
                 if status.get('status') == 'COMPLETED':
                     result = self.client.request('GET', response_url)
+                    if record['model'] == VIDEO:
+                        video = result.get('video')
+                        if (result.get('error') or not isinstance(video, dict)
+                                or not media_url(video.get('url'))
+                                or video.get('content_type') not in (None, 'video/mp4')
+                                or result.get('has_nsfw_concepts', False) is not False):
+                            raise SafeError('invalid_or_failed_generation_result')
+                        response = dict(success=True, video=video['url'], job_id=job_id,
+                                        request_id=record['request_id'], model=VIDEO,
+                                        provider='fal-safe', modality='video', safety_checker=True,
+                                        estimated_cost=record['quote'], actual_cost=None)
+                        record.update(state='COMPLETED', result=response)
+                        self.journal.put(job_id, record)
+                        return response
                     images, flags = result.get('images'), result.get('has_nsfw_concepts')
                     count = record.get('num_images', 1)
                     needs_flags = record.get('requires_nsfw_flags', True)
