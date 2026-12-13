@@ -11,7 +11,9 @@ def canonical_session(value):
     if not isinstance(value, str) or not value or len(value) > 512:
         raise ValueError('Откройте чат Hermes перед настройкой изображений.')
     if ':local:dm:' in value and value.startswith('agent:'):
-        return value.split(':local:dm:', 1)[1]
+        value = value.split(':local:dm:', 1)[1]
+    if not value.strip():
+        raise ValueError('Откройте чат Hermes перед настройкой изображений.')
     return value
 
 
@@ -92,7 +94,7 @@ class Preferences:
         sid = canonical_session(session_id)
         return {'settings': self.effective(sid), 'defaults': self.defaults(),
                 'catalog': model_catalog(), 'key_configured': bool(self.key_available()),
-                'session_id': session_id, 'version': '0.3.0',
+                'session_id': session_id, 'version': '0.4.1',
                 'recovery_warning': ('Общие настройки восстановлены из безопасного снимка. Повторите сохранение общих настроек.'
                                      if self._recovery_defaults() is not None else None),
                 'consent': 'granted' if self.journal.consent_status(sid) else 'required'}

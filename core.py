@@ -1,5 +1,6 @@
 """Bounded FAL queue client. No automatic inference retries; no credentials on disk."""
 import hashlib
+import http.client
 from contextlib import closing, contextmanager
 import json
 import math
@@ -11,6 +12,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+from .budget import reserve_budget
 from .pricing import preflight, input_estimate, PreflightError
 from .catalog import DEFAULT_SETTINGS, MODEL_BY_ID, dimensions, normalize_settings, resolve_settings
 from .multimodal import prepare_generation
@@ -126,17 +128,21 @@ class Client:
             code = error.code
             error.close()
             raise SafeError('queue_http_' + str(code)) from None
-        except (urllib.error.URLError, OSError, TimeoutError):
+        except (urllib.error.URLError, OSError, TimeoutError, http.client.HTTPException):
             raise SafeError('queue_network_error') from None
         if len(raw) > 1024 * 1024:
             raise SafeError('queue_response_too_large')
         try:
             result = json.loads(raw)
-        except (ValueError, UnicodeError):
+        except (ValueError, UnicodeError, RecursionError):
             raise SafeError('invalid_queue_json') from None
         if not isinstance(result, dict):
             raise SafeError('invalid_queue_response')
         return result
+
+
+class BudgetExceeded(Exception):
+    pass
 
 
 class Journal:
@@ -201,11 +207,29 @@ class Journal:
             changed = db.execute('INSERT OR IGNORE INTO jobs VALUES (?, ?)',
                                  (job_id, json.dumps(record))).rowcount
             if changed:
+                if (self.path.parent / 'budget-1usd.enabled').is_file():
+                    quote = record.get('quote', {})
+                    try:
+                        allowed = reserve_budget(db, job_id, quote.get('planning_usd', quote.get('estimated_usd')))
+                    except ValueError:
+                        allowed = False
+                    if not allowed:
+                        raise BudgetExceeded()
                 db.execute('INSERT INTO unresolved VALUES (?, ?)', (record['payload_hash'], job_id))
         return bool(changed)
 
     def put(self, job_id, record):
         with self.connect() as db:
+            # A second status poll may finish after the first one delivered the result.
+            db.execute('BEGIN IMMEDIATE')
+            row = db.execute('SELECT record FROM jobs WHERE id=?', (job_id,)).fetchone()
+            if not row:
+                return
+            current = json.loads(row[0])
+            if current['state'] == 'COMPLETED' or (
+                current['state'] == 'FAILED' and current.get('error') != 'missing_image_dimensions'
+            ):
+                return
             db.execute('UPDATE jobs SET record=? WHERE id=?', (json.dumps(record), job_id))
             if record['state'] in ('COMPLETED', 'FAILED'):
                 db.execute('DELETE FROM unresolved WHERE job=?', (job_id,))
@@ -235,6 +259,8 @@ class Engine:
         if settings is not None and not isinstance(settings, dict):
             return failure('invalid_settings', inference_submitted=False)
         try:
+            if settings is not None and not isinstance(settings,dict):
+                return failure('invalid_settings',inference_submitted=False)
             effective = dict(settings or {})
             if model is not None:
                 effective['model'] = model
@@ -265,6 +291,8 @@ class Engine:
         count = settings['num_images']
         steps = prepared['steps']
         payload = {**prepared['payload'], 'sync_mode': False}
+        if (self.journal.path.parent/'budget-1usd.enabled').is_file() and payload.get('enable_safety_checker') is not True:
+            return failure('test_mode_requires_explicit_safety_checker', inference_submitted=False)
         if request_token is not None and (not isinstance(request_token, str) or not request_token or len(request_token) > 512):
             return failure('invalid_request_token', inference_submitted=False)
         identity = ['tool_call', self.session, request_token] if request_token is not None else [self.session, model, payload]
@@ -330,7 +358,11 @@ class Engine:
                   'num_images': count, 'settings': settings, 'session': self.session,
                   'consent_profile': profile_hash, 'consent_revision': revision}
         # Durable reservation before POST; concurrent retries cannot both submit.
-        if not self.journal.reserve(digest, record):
+        try:
+            reserved = self.journal.reserve(digest, record)
+        except BudgetExceeded:
+            return failure('local_budget_exhausted_or_invalid', inference_submitted=False)
+        if not reserved:
             prior_job = self.journal.unresolved(payload_hash)
             existing = self.journal.get(digest)
             if request_token is not None and existing and existing['payload_hash'] != payload_hash:
@@ -417,8 +449,10 @@ class Engine:
                 self.sleep(2)
         except SafeError as error:
             message = str(error)
+            # Missing dimensions can be transient. Keep the PENDING receipt and
+            # unresolved reservation so a fresh tool token can only poll it.
             if message in ('content_blocked_by_safety_checker', 'invalid_or_failed_generation_result',
-                           'invalid_image_result', 'missing_image_dimensions'):
+                           'invalid_image_result'):
                 record.update(state='FAILED', error=message)
                 self.journal.put(job_id, record)
             return failure(message, job_id=job_id, request_id=record['request_id'],

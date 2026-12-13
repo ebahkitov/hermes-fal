@@ -431,12 +431,16 @@ function Choice({ label, value, options, disabled, onChange }) {
         h('span', {}, option.label), option.reason ? h('span', { style: { display: 'block', fontSize: 11, whiteSpace: 'normal' } }, option.reason) : null)))))
 }
 
-function FalPopover({ open, onOpenChange, disabled, title, children }) {
+function FalPopover({ active = false, open, onOpenChange, disabled, title, children }) {
   return h(Popover, { open, onOpenChange },
     h(PopoverTrigger, { asChild: true },
       h(Button, { type: 'button', variant: 'ghost', size: 'sm', disabled,
         title, 'aria-label': 'Параметры изображений FAL',
-        style: { flexShrink: 0, minWidth: 36, height: 28, padding: '0 7px' } }, 'FAL')),
+        'aria-pressed': active,
+        style: { flexShrink: 0, minWidth: 36, height: 28, padding: '0 7px', fontWeight: 600, borderRadius: 7,
+          color: active ? '#ffffff' : 'var(--ui-text-secondary, #71717a)',
+          backgroundColor: active ? '#1d4ed8' : 'rgba(128,128,128,0.12)',
+          boxShadow: active ? '0 0 0 2px rgba(37,99,235,0.18)' : 'none' } }, 'FAL')),
     h(PopoverContent, { side: 'top', align: 'end', sideOffset: 12, collisionPadding: 16,
       'aria-label': 'Параметры изображений FAL',
       style: { width: 'min(540px, calc(100vw - 32px))', maxHeight: 'min(70dvh, var(--radix-popover-content-available-height))',
@@ -535,7 +539,7 @@ function FalPanel() {
   const previewSignature = draft ? JSON.stringify(valuesFrom(draft)) : ''
   const currentPreview = draftPreview?.signature === previewSignature && scopeReady ? draftPreview : null
   useEffect(() => {
-    if (!draft || !scopeReady) {
+    if (!draft || !scopeReady || snapshot?.image_source !== 'fal') {
       previewController.current.stop()
       setDraftPreview(null)
       setPreviewLoading(false)
@@ -580,8 +584,8 @@ function FalPanel() {
     setError('')
     setMessage('')
     try {
-      const params = method === 'set' ? { scope: scopeName, values: validateValues(draft, catalog) } : {}
-      const result = await api.mutate(scope, method, params)
+      const params = method === 'source' ? { scope: 'chat', image_source: scopeName } : method === 'set' ? { scope: scopeName, values: validateValues(draft, catalog) } : {}
+      const result = await api.mutate(scope, method === 'source' ? 'set' : method, params)
       if (!alive.current || ticket !== sequence.current || !api.current(scope)) return
       setSnapshot(result)
       setDraft(valuesFrom(result.settings))
@@ -605,11 +609,19 @@ function FalPanel() {
     setExpanded(false)
     host.navigate(nativeSettingsHref(scope.profile))
   }
+  const active = !!sessionId && scopeReady && !loading && snapshot?.image_source === 'fal'
   const title = !sessionId ? 'FAL · откройте чат' : loading ? 'FAL · загрузка параметров…'
-    : draft ? `FAL · ${selectedModel?.display || draft.model}${previouslySelected ? ' · выбрана ранее' : ''} · ${qualityLabel(selectedModel, draft.quality) || 'качество'} · ${ratioLabel(draft, catalog)} · ${resolutionLabel(draft, catalog)} · ${draft.num_images} ${Number(draft.num_images) === 1 ? 'картинка' : 'картинки'}${dirty ? ' · не сохранено' : ''}`
+    : snapshot?.image_source !== 'fal' ? 'Через чат · Авто' : draft ? `FAL · ${selectedModel?.display || draft.model}${previouslySelected ? ' · выбрана ранее' : ''} · ${qualityLabel(selectedModel, draft.quality) || 'качество'} · ${ratioLabel(draft, catalog)} · ${resolutionLabel(draft, catalog)} · ${draft.num_images} ${Number(draft.num_images) === 1 ? 'картинка' : 'картинки'}${dirty ? ' · не сохранено' : ''}`
     : 'FAL · параметры изображений'
   const controls = []
   if (draft && snapshot) {
+    controls.push(h(Choice, { key:'source', label:'Генерация изображений в этом чате', value:snapshot.image_source || 'chat',
+      disabled:disabled || dirty || !snapshot.image_source, onChange:value=>act('source',value),
+      options:[{value:'chat',label:'Через чат · Авто'},{value:'fal',label:'Через выбранную модель FAL'}] }))
+    if (dirty) controls.push(h('small',{key:'savefirst'},'Сохраните изменения перед сменой режима.'))
+    if (snapshot.image_source !== 'fal') {
+      controls.push(h('p',{key:'note'},'FAL выключен. Сначала используется ChatGPT. Если он недоступен, Hermes выберет другой подключённый генератор с поддержкой задачи. У него может быть свой тариф.'))
+    } else {
     controls.push(h('div', { key: 'price', style: { display: 'flex', flexDirection: 'column', gap: 4 } },
       h('strong', { role: 'status' }, previewLoading || !currentPreview ? 'Рассчитываем цену выбранных параметров…'
         : `${estimateLabel(currentPreview.price_preview)}${currentPreview.price_preview ? ` за запрос · ${draft.num_images} ${Number(draft.num_images) === 1 ? 'картинка' : 'картинки'}` : ''}`),
@@ -664,15 +676,16 @@ function FalPanel() {
       h('span', {}, snapshot.consent === 'granted' ? 'Разрешение для этого чата получено.' : 'Перед запуском потребуется подтверждение расходов.'),
       snapshot.consent === 'granted' ? h(Button, { type: 'button', size: 'sm', variant: 'text', disabled, onClick: () => act('revoke') }, 'Отозвать разрешение') : null
     ))
+    }
   }
-  return h(FalPopover, { open: expanded && !!sessionId, onOpenChange: setExpanded, disabled: !sessionId, title },
+  return h(FalPopover, { active, open: expanded && !!sessionId, onOpenChange: setExpanded, disabled: !sessionId, title },
     expanded && sessionId ? h(React.Fragment, {},
-      h('div', { style: { color: 'var(--ui-text-secondary)' } }, 'Настройки активного чата. Фильтр безопасности всегда включён.'),
-      h('div', { style: { color: 'var(--ui-text-tertiary)', fontSize: 11 } }, 'В быстром меню — избранные семейства. Внутри семейства доступны все проверенные версии; недоступные показаны с пояснением.'),
+      active ? h('div', { style: { color: 'var(--ui-text-secondary)' } }, 'Настройки активного чата. Фильтр безопасности FAL включён.') : null,
+      active && h('div', { style: { color: 'var(--ui-text-tertiary)', fontSize: 11 } }, 'В быстром меню — избранные семейства. Внутри семейства доступны все проверенные версии; недоступные показаны с пояснением.'),
       busy ? h('p', { role: 'status', style: { margin: 0, color: 'var(--ui-text-secondary)' } }, 'Чат отвечает. Параметры можно изменить после завершения.') : null,
       loading ? h('p', { role: 'status', style: { margin: 0 } }, 'Загружаем параметры…') : null,
-      snapshot && !snapshot.key_configured ? h('p', { role: 'status', style: { margin: 0, color: 'var(--ui-text-secondary)' } }, 'Добавьте ключ FAL в настройках, чтобы создавать изображения.') : null,
-      draft && snapshot && !completeCapabilities ? h('p', { role: 'status', style: { margin: 0, color: 'var(--ui-text-secondary)' } }, 'Доступные размеры и количество для этой модели ещё не загружены. Обновите панель.') : null,
+      snapshot && snapshot.image_source === 'fal' && !snapshot.key_configured ? h('p', { role: 'status', style: { margin: 0, color: 'var(--ui-text-secondary)' } }, 'Добавьте ключ FAL в настройках, чтобы создавать изображения.') : null,
+      draft && snapshot && snapshot.image_source === 'fal' && !completeCapabilities ? h('p', { role: 'status', style: { margin: 0, color: 'var(--ui-text-secondary)' } }, 'Доступные размеры и количество для этой модели ещё не загружены. Обновите панель.') : null,
       ...controls,
       snapshot?.recovery_warning ? h('p', { role: 'alert', style: { margin: 0, color: 'var(--ui-text-primary)' } }, snapshot.recovery_warning) : null,
       error ? h('p', { role: 'alert', style: { margin: 0, color: 'var(--ui-text-primary)' } }, error) : null,
@@ -779,7 +792,7 @@ function FalSettingsPage() {
   return h('section', { 'aria-label': 'Настройки FAL', style: { maxWidth: 960, margin: '0 auto', padding: 20, display: 'flex', flexDirection: 'column', gap: 16 } },
     h('h2', { style: { margin: 0 } }, 'FAL — изображения'),
     h('p', { style: { margin: 0, color: 'var(--ui-text-secondary)' } },
-      'Модели для создания и редактирования изображений, в том числе по изображениям-примерам. Отметьте хотя бы одну модель семейства для быстрого меню чата; внутри семейства будут показаны все проверенные версии. Непроверенные варианты недоступны для запуска.'),
+      'В новых чатах FAL выключен. Серая кнопка FAL означает автоматический выбор генератора, синяя — выбранную модель FAL. Избранное не включает FAL в чатах. Отметьте хотя бы одну модель семейства для быстрого меню чата; внутри семейства будут показаны все проверенные версии. Непроверенные варианты недоступны для запуска.'),
     h('div', { style: { display: 'flex', flexDirection: 'column', gap: 8, padding: 14, border: '1px solid var(--ui-stroke-secondary)', borderRadius: 8 } },
       h('strong', {}, 'Ключ для проверки цен'),
       h('span', { role: 'status', style: { color: 'var(--ui-text-secondary)', fontSize: 12 } }, !snapshot ? 'Проверяем настройку…'

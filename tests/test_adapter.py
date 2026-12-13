@@ -24,6 +24,14 @@ class CaptureContext:
         self.config = {}
         self.reads = []
         self.writes = []
+        self.hooks = {}
+        self.middleware = {}
+
+    def register_hook(self, name, handler):
+        self.hooks[name] = handler
+
+    def register_middleware(self, name, handler):
+        self.middleware[name] = handler
 
     def register_tool(self, **registration):
         self.tools[registration['name']] = registration
@@ -112,8 +120,28 @@ class AdapterTests(unittest.TestCase):
     def generation(self, args):
         return json.loads(self.ctx.tools['fal_safe_generate']['handler'](args))
 
+    def test_same_turn_id_does_not_mix_chats(self):
+        before = self.ctx.hooks['pre_llm_call']
+        guard = self.ctx.hooks['pre_tool_call']
+        route = self.ctx.middleware['llm_request']
+        data = self.adapter.data_directory()
+        self.adapter.source(data, 'chat-b', 'fal')
+        request = {'tools': [{'name': 'chat_image_generate'}, {'name': 'fal_safe_generate'}]}
+        for sid in ('chat-a', 'chat-b'):
+            with patch.object(self.adapter, 'chat_identity', return_value=sid):
+                before(user_message='Draw a picture', session_id=sid, turn_id='1')
+        for sid, target in [('chat-a', 'chat_image_generate'), ('chat-b', 'fal_safe_generate')]:
+            params = dict(session_id=sid, turn_id='1')
+            self.assertIsNone(guard(tool_name=target, **params))
+            self.assertEqual(route(request, **params)['request']['tools'], [{'name': target}])
+        before(user_message='Hello', session_id='chat-b', turn_id='1')
+        self.assertIsNone(route(request, session_id='chat-b', turn_id='1'))
+        self.assertEqual(guard(tool_name='fal_safe_generate', session_id='chat-a', turn_id='1')['action'], 'block')
+
     def test_native_registration_and_bounded_request_schema(self):
-        self.assertEqual(set(self.ctx.tools), {'fal_safe_generate', 'fal_safe_status'})
+        self.assertEqual(set(self.ctx.tools), {'fal_safe_generate', 'fal_safe_status','chat_image_generate'})
+        self.assertEqual(set(self.ctx.hooks), {'pre_llm_call','pre_tool_call'})
+        self.assertEqual(set(self.ctx.middleware), {'llm_request'})
         self.assertEqual(set(self.ctx.rpcs), {
             'settings.get', 'settings.set', 'settings.reset', 'settings.revoke','settings.preview','catalog.get','catalog.set','billing.get'})
         self.assertEqual(len(self.ctx.providers), 1)
@@ -199,7 +227,15 @@ class AdapterTests(unittest.TestCase):
             self.assertIs(result['inference_submitted'], False)
             make_engine.assert_not_called()
 
+    def test_opt_in_is_required_per_chat(self):
+        with patch.object(self.adapter,'make_engine') as engine:
+            self.assertEqual(self.generation({'prompt':'test'})['error_type'],'fal_disabled_for_chat')
+            self.ctx.rpcs['settings.set']({'scope':'chat','image_source':'fal'},session_id='another-chat')
+            self.assertEqual(self.generation({'prompt':'test'})['error_type'],'fal_disabled_for_chat')
+            engine.assert_not_called()
+
     def test_tool_binds_saved_settings_and_native_call_id_not_agent_overrides(self):
+        self.adapter.source(self.adapter.data_directory(),'chat-authoritative','fal')
         preferences = Mock()
         saved = {'model': 'saved-model', 'quality': 'balanced', 'num_images': 2}
         preferences.effective.return_value = saved
@@ -220,6 +256,7 @@ class AdapterTests(unittest.TestCase):
         self.assertNotIn(FIXTURE_KEY, json.dumps(result))
 
     def test_explicit_user_resolution_reaches_bounded_engine(self):
+        self.adapter.source(self.adapter.data_directory(),'chat-authoritative','fal')
         engine = Mock()
         engine.generate.return_value = {'success': False, 'error_type': 'unsupported_requested_resolution'}
         with patch.object(self.adapter, 'make_engine', return_value=engine):
@@ -227,6 +264,7 @@ class AdapterTests(unittest.TestCase):
         self.assertEqual(engine.generate.call_args.kwargs['requested_resolution'], 8192)
 
     def test_draft_price_preview_uses_unsaved_values_without_mutating_chat(self):
+        self.adapter.source(self.adapter.data_directory(),'chat-preview','fal')
         before=self.ctx.rpcs['settings.get']({},session_id='chat-preview')['settings']
         values={**before,'model':'fal-ai/flux-2/klein/9b','resolution':1024,'num_images':4}
         with patch.object(self.adapter,'price_preview',return_value={'estimated_usd':.048,'currency':'USD'}) as price:
