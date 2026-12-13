@@ -722,3 +722,27 @@ test('studio binds gallery and budget to the active chat', async () => {
   f.state.session='chat-b'
   await assert.rejects(client.studio(scope,{action:'options',cap:0}),e=>e.code==='stale')
 })
+
+test('multiplex invalid_params permits only the scoped read probe', async () => {
+  const f=bridgeFixture()
+  f.bridge.request=async method=>{
+    f.calls.push(method)
+    if (method==='runtime.describe') throw {code:4001,data:{reason:'invalid_params'}}
+    return method.endsWith('catalog.get')?{models:[],enabled_ids:[]}:snapshot('chat-a')
+  }
+  for(const client of [api.createSessionClient(f.bridge,f.epoch),api.createCatalogClient(f.bridge,f.epoch)]) {
+    await client.load(client.capture())
+  }
+  assert.deepEqual(f.calls,['runtime.describe','plugin.fal-safe.settings.get','runtime.describe','plugin.fal-safe.catalog.get'])
+})
+
+test('gateway permission failure never triggers a compatibility probe', async () => {
+  const f=bridgeFixture()
+  f.bridge.request=async method=>{
+    f.calls.push(method)
+    throw {code:4001,data:{reason:'denied'}}
+  }
+  const client=api.createSessionClient(f.bridge,f.epoch)
+  await assert.rejects(client.load(client.capture()),e=>e.data.reason==='denied')
+  assert.deepEqual(f.calls,['runtime.describe'])
+})

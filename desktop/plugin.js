@@ -121,6 +121,24 @@ async function requestScoped(bridge, scope, method, params, current) {
   return bridge.request(method, params)
 }
 
+// Some multiplex gateways reject the empty runtime.describe parameters.
+// Only that specific refusal allows probing the scoped, read-only plugin method.
+// A successful describe without plugin-rpc-v1 remains an explicit refusal.
+async function checkPluginRpc(bridge, scope, current) {
+  let runtime
+  try {
+    runtime = await requestScoped(bridge, scope, 'runtime.describe', {}, current)
+  } catch (problem) {
+    if (!current(scope)) throw fault('stale')
+    if (Number(problem?.code) === 4001 && problem?.data?.reason === 'invalid_params') return
+    throw problem
+  }
+  if (!current(scope)) throw fault('stale')
+  if (!Array.isArray(runtime?.capabilities) || !runtime.capabilities.includes('plugin-rpc-v1')) {
+    throw fault('unsupported_host')
+  }
+}
+
 function createSessionClient(bridge, epoch) {
   const read = atom => atom && typeof atom.get === 'function' ? atom.get() : null
   const capture = () => {
@@ -165,11 +183,7 @@ function createSessionClient(bridge, epoch) {
     },
     async load(scope) {
       assertCurrent(scope)
-      const runtime = await requestScoped(bridge, scope, 'runtime.describe', {}, current)
-      assertCurrent(scope)
-      if (!Array.isArray(runtime?.capabilities) || !runtime.capabilities.includes('plugin-rpc-v1')) {
-        throw fault('unsupported_host')
-      }
+      await checkPluginRpc(bridge, scope, current)
       return unpack(await requestScoped(bridge, scope, `plugin.${PLUGIN}.settings.get`, { session_id: scope.session }, current), scope)
     },
     async mutate(scope, method, params = {}) {
@@ -211,9 +225,7 @@ function createCatalogClient(bridge, epoch) {
     },
     async load(scope, refresh = false) {
       check(scope)
-      const runtime = await requestScoped(bridge, scope, 'runtime.describe', {}, current)
-      check(scope)
-      if (!Array.isArray(runtime?.capabilities) || !runtime.capabilities.includes('plugin-rpc-v1')) throw fault('unsupported_host')
+      await checkPluginRpc(bridge, scope, current)
       return unpack(await requestScoped(bridge, scope, `plugin.${PLUGIN}.catalog.get`, { refresh: !!refresh }, current), scope)
     },
     async save(scope, enabledIds, models, retainedIds = []) {
