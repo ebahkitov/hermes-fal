@@ -3,11 +3,11 @@ from decimal import Decimal
 import hashlib
 import json
 
-from .core import SafeError, failure
+from .core import Client, SafeError, failure
 from .studio import options, totals
 
 
-def run_batch(engine, items, settings, token, active, requested_resolution=None, native=None, order_usd=None):
+def run_batch(engine, items, settings, token, active, requested_resolution=None, native=None, order_usd=None, ratios=None):
     if (not isinstance(token, str) or not token.strip() or len(token) > 512
             or not isinstance(items, list) or not 2 <= len(items) <= 12
             or settings.get('num_images') != 1):
@@ -19,14 +19,17 @@ def run_batch(engine, items, settings, token, active, requested_resolution=None,
     revision = engine.journal.consent_state(engine.session)
     plans = []
     total = Decimal(0)
+    cached={}
     try:
         for i, (prompt, image) in enumerate(items):
             refs = image if isinstance(image,list) else ([image] if image else [])
-            p = engine.prepare(prompt, settings=settings, images=refs, requested_resolution=requested_resolution, native=native)
+            scene=dict(settings,aspect_ratio=ratios[i]) if ratios else settings
+            p = engine.prepare(prompt, settings=scene, images=refs, requested_resolution=requested_resolution, native=native)
             if 'error_type' in p:
                 return dict(p, index=i+1, inference_submitted=False)
             payload = dict(p['payload'], sync_mode=False)
-            quote = engine.client.quote(payload, model=p['model'], max_estimate_usd=10 if engine.budget else settings['max_estimate_usd'])
+            opts={'planning_cache':cached} if type(engine.client) is Client else {}
+            quote = engine.client.quote(payload, model=p['model'], max_estimate_usd=10 if engine.budget else settings['max_estimate_usd'],**opts)
             cost = Decimal(str(quote.get('planning_usd', quote['estimated_usd'])))
             if not cost.is_finite() or cost <= 0 or quote['currency'] != 'USD':
                 return failure('batch_price_unavailable', inference_submitted=False)
@@ -97,8 +100,13 @@ def run_batch(engine, items, settings, token, active, requested_resolution=None,
         if not active() or engine.journal.consent_state(engine.session) != revision:
             return dict(success=False, error_type='batch_interrupted', results=results, stopped_at=index+1)
         ident = 'batch-' + hashlib.sha256(token.encode()).hexdigest() + '-' + str(index)
+        if order_usd is not None:
+            p['order_only']=True
         result = engine._submit(p, ident, refs, None, batch=(quote, revision))
         results.append(result)
         if not result.get('success'):
-            return dict(success=False, results=results, stopped_at=index+1, error_type=result.get('error_type'))
+            return dict(success=False, results=results, stopped_at=index+1, error_type=result.get('error_type'),
+                completed_jobs=[x.get('job_id') for x in results if x.get('success')],
+                not_dispatched=list(range(index+1 if result.get('inference_submitted') is False and not result.get('job_id') else index+2,len(plans)+1)),
+                instruction='Retain completed job IDs. Poll uncertain receipts. Never regenerate completed images. Continue only unsubmitted scenes on explicit request.')
     return dict(success=True, results=results, planning_usd=float(total))

@@ -247,6 +247,9 @@ def register(ctx):
             now=datetime.now(timezone.utc)
             return BillingClient(key,fetch=lambda p,k:_read_json(p,k,timeout=3),max_pages=1).read(ids,(now-timedelta(days=1)).isoformat(),now.isoformat())
         price_summary(result,read)
+        local=[path for row in result.get('results',[result]) for path in row.get('local_files',[])]
+        if local:
+            result['display_hint']=result.get('display_hint','')+' Show local_files paths only, do not fetch or expose owner-only CDN URLs.'
         return json.dumps(result,ensure_ascii=False)
 
     def generate(args, **kwargs):
@@ -278,7 +281,23 @@ def register(ctx):
                     or set(args)-{'prompt','model_id','paired_edit','reference_images','requested_resolution','media','pdf','pages'}
                     or settings['num_images']!=1):
                 return json.dumps(failure('pair_requires_two_originals',inference_submitted=False))
-        editing=bool(args.get('character_reference') or args.get('batch_images') or args.get('reference_images'))
+        cast=args.get('scene_sources')
+        ratios=args.get('scene_ratios')
+        if cast is not None or ratios is not None:
+            scenes=args.get('series_prompts')
+            if (not isinstance(scenes,list) or not 2<=len(scenes)<=12 or
+                any(k in args for k in ('batch_images','reference_images','operation','mask_image','markup_image')) or
+                (cast is not None and ('character_reference' in args or not isinstance(cast,list) or len(cast)!=len(scenes)
+                    or any(not isinstance(group_refs,list) or not 1<=len(group_refs)<=16 or
+                        any(not isinstance(s,str) or not s.strip() for s in group_refs) for group_refs in cast)
+                    or len({s for group_refs in cast for s in group_refs})>16)) or
+                (ratios is not None and (not isinstance(ratios,list) or len(ratios)!=len(scenes)
+                    or any(r not in ('portrait','landscape','square') for r in ratios)))):
+                return json.dumps(failure('invalid_scene_plan',inference_submitted=False))
+        if 'order_usd' in args and (not args.get('series_prompts') or 'book' in args or
+             type(args['order_usd']) not in (int,float) or not 0<args['order_usd']<=10000):
+            return json.dumps(failure('invalid_series_limit',inference_submitted=False))
+        editing=bool(cast or args.get('character_reference') or args.get('batch_images') or args.get('reference_images'))
         endpoint=MODEL_BY_ID.get(settings['model'],{}).get('edit_endpoint') if editing else settings['model']
         from .specialists import SPECIAL, prepare as prepare_special
         operation=args.get('operation')
@@ -299,7 +318,7 @@ def register(ctx):
             if operation or not isinstance(refs,list):
                 return json.dumps(failure('invalid_model_selection',inference_submitted=False))
             try:
-                count=1 if args.get('batch_images') or args.get('character_reference') else len(refs)
+                count=1 if args.get('batch_images') or args.get('character_reference') else (max(map(len,cast)) if cast else len(refs))
                 requirements=dict(references=count,mask=bool(args.get('mask_image')),markup=bool(args.get('markup_image')),
                                   requested_resolution=args.get('requested_resolution'))
                 model=args.get('model_id') if 'model_id' in args else plan(settings,requirements,members,group)['recommended']
@@ -337,6 +356,9 @@ def register(ctx):
         if pdf and custom.get('output_format') in ('gif','svg'):
             return json.dumps(failure('pdf_static_images_only',inference_submitted=False))
         engine=make_engine(session)
+        if (editing or args.get('book') or args.get('series_prompts')) and type(getattr(engine,'client',None)) is Client:
+            from .privacy import Vault
+            engine.client.vault=Vault(engine.client.key,data_directory())
         ceiling=preferences().effective(session)['max_estimate_usd'] if group else None
         def scope():
             from .cost_policy import chat_scope
@@ -361,7 +383,7 @@ def register(ctx):
             engine.budget=Budget(ceiling,active,tuple(alternatives),args.get('requested_resolution'),grant)
         if 'batch_images' in args or 'series_prompts' in args:
             from .batch import run_batch
-            keys = set(args) - {'character_reference','model_id','prompt', 'media', 'requested_resolution','pdf','native','pages','book'}
+            keys = set(args) - {'character_reference','model_id','prompt', 'media', 'requested_resolution','pdf','native','pages','book','scene_sources','scene_ratios','order_usd'}
             if keys not in ({'batch_images'}, {'series_prompts'}):
                 return json.dumps(failure('ambiguous_batch', inference_submitted=False))
             photos = 'batch_images' in args
@@ -371,17 +393,22 @@ def register(ctx):
                 return json.dumps(failure('invalid_batch', inference_submitted=False))
             try:
                 shared=None
+                resolved={}
+                for group_refs in cast or []:
+                    signature=tuple(group_refs)
+                    if signature not in resolved:
+                        resolved[signature]=prepare_references(group_refs,task_id=kwargs.get('task_id'))[0]
                 if 'character_reference' in args:
                     if photos:
                         raise ValueError('invalid_batch_sources')
                     shared=prepare_references([args['character_reference']],task_id=kwargs.get('task_id'))[0][0]
                 items = [(args['prompt'], prepare_references([v], task_id=kwargs.get('task_id'))[0][0])
-                         if photos else ((v + '\n' + args['prompt']) if 'book' in args else (args['prompt'] + '\n' + v), shared) for v in values]
+                         if photos else ((v + '\n' + args['prompt']) if 'book' in args or cast else (args['prompt'] + '\n' + v), resolved[tuple(cast[i])] if cast else shared) for i,v in enumerate(values)]
             except Exception:
                 return json.dumps(failure('invalid_batch_sources', inference_submitted=False))
             result=run_batch(engine,items,settings,request_token,active,
                              args.get('requested_resolution'),native=custom,
-                             order_usd=args.get('book',{}).get('budget_usd'))
+                             order_usd=args.get('book',{}).get('budget_usd',args.get('order_usd')),ratios=ratios)
             if 'book' in args and result.get('success'):
                 result['document']=book_result(dict(book=args['book'],pages=pages,jobs=[r['job_id'] for r in result['results']]),session)
                 result['display_hint']='Return block PDF, cover PDF, ZIP and revision. If export failed, reuse completed jobs via fal_safe_photo book. No paid retries.'
@@ -448,6 +475,8 @@ def register(ctx):
         'characters':{'type':'string','maxLength':2000},'back':{'type':'string','maxLength':500},
         'activity':{'type':'string','maxLength':250},
         'budget_usd':{'type':'number','exclusiveMinimum':0,'maximum':10000,'description':'Always include when the user gives a total budget for this book. Confirm only this order. No new chat grant.'},
+        'trim_mm':{'type':'array','minItems':2,'maxItems':2,'items':{'type':'integer'},'description':'Trim width and height in millimetres, e.g. [135,200].'},
+        'full_art':{'type':'boolean','description':'Fill portrait pages and split landscape artwork across facing pages starting on an even page. Check crop, fold and effective ppi.'},
         'spine_mm':{'type':'number','minimum':0,'maximum':60},
         'wrap_mm':{'type':'number','minimum':0,'maximum':30}},
         'description':'For print books include title, character and style notes, back blurb and optional activity. Only set binding sizes when provided. Outputs A5 block, cover PDF and ZIP.'}
@@ -498,7 +527,7 @@ def register(ctx):
                                markup=model.startswith('openai/gpt-image-2.6/')),ensure_ascii=False)
     ctx.register_tool(name='fal_safe_photo',toolset='fal_safe',handler=photo,
         description='Read active model controls or assemble one PDF from existing images without inference.',
-        schema={'name':'fal_safe_photo','description':'For coloring supply finished line-art jobs for an A5 PDF. For stickers supply up to eight transparent cutouts for a rounded label SVG. For print books use book with ordered jobs, book.title and pages. inspect_book reads revision. To update pass book operation with revision and changes by scene number only. Use plan to find compatible models within the saved set. Use capabilities before native controls. For review or PDF pass ordered job IDs from this chat. Review returns images for vision_analyze, not a visual verdict. Replace only the rejected job ID to reassemble a PDF. No generation.',
+        schema={'name':'fal_safe_photo','description':'For coloring supply finished line-art jobs for an A5 PDF. For stickers supply up to eight transparent cutouts for an A5 contour SVG. For print books use book with ordered jobs, book.title and pages. inspect_book reads revision. To update pass book operation with revision and changes by scene number only. Use plan to find compatible models within the saved set. Use capabilities before native controls. For review or PDF pass ordered job IDs from this chat. Review returns images for vision_analyze, not a visual verdict. Replace only the rejected job ID to reassemble a PDF. No generation.',
                 'parameters':{'type':'object','additionalProperties':False,'required':['operation'],
                               'properties':{'pages':pages_schema,'operation':{'type':'string','enum':['capabilities','pdf','plan','review','book','inspect_book','coloring','stickers']},
                                             'revision':{'type':'string'},'book':book_schema,
@@ -528,6 +557,9 @@ def register(ctx):
                     'batch_images': {'type':'array','minItems':2,'maxItems':12,
                         'items':{'type':'string','maxLength':4096},
                         'description':'Only for explicit batch edits. Apply prompt separately to each user attachment, one output each. No mask or other references.'},
+                    'order_usd':{'type':'number','description':'One-time total planning limit for illustration series without book. No reusable permission.'},
+                    'scene_sources':{'type':'array','description':'One list of source attachments per series prompt in order. Repeat the same photos of recurring characters. Maximum 16 distinct inputs, respect model limits.','maxItems':12,'items':{'type':'array','minItems':1,'maxItems':16,'items':{'type':'string'}}},
+                    'scene_ratios':{'type':'array','description':'One orientation per scene, in order.','maxItems':12,'items':{'type':'string','enum':['portrait','landscape','square']}},
                     'character_reference':{'type':'string','description':'One explicit user attachment reused as a visual reference for every scene in series_prompts.'},
                     'series_prompts': {'type':'array','minItems':2,'maxItems':12,
                         'items':{'type':'string','maxLength':4000},

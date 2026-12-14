@@ -69,12 +69,30 @@ def media_url(url):
 class Client:
     def __init__(self, key):
         self.key = key
+        self.vault=None
 
-    def quote(self, payload, model=MODEL, max_estimate_usd=MAX_ESTIMATE_USD):
+    def protected(self,payload):
+        if self.vault is None:
+            return payload
+        try:
+            return self.vault.payload(payload)
+        except Exception:
+            raise SafeError('private_upload_failed') from None
+
+    def quote(self, payload, model=MODEL, max_estimate_usd=MAX_ESTIMATE_USD, *, planning_cache=None):
         if model not in supported_endpoints():
             raise SafeError('unsupported_model')
         self.validate_request(payload, model)
-        result = preflight(model, self.key)
+        result=(planning_cache or {}).get(model)
+        if result is None:
+            for delay in (0,1,3,8):
+                if delay:
+                    time.sleep(delay)
+                result=preflight(model,self.key)
+                if result.get('error') not in ('http_429','network_error','http_503'):
+                    break
+            if planning_cache is not None and result.get('ok'):
+                planning_cache[model]=result
         if not result.get('ok') or len(result.get('prices', [])) != 1:
             raise SafeError('pricing_or_model_unavailable')
         row = result['prices'][0]
@@ -87,7 +105,7 @@ class Client:
             return dict(row, estimated_usd=price, planning_usd=price)
         if model in SPECIAL.values() or row['unit'] != 'megapixels':
             try:
-                quote = input_estimate(model, self.key, payload)
+                quote = input_estimate(model, self.key, self.protected(payload))
             except PreflightError as error:
                 raise SafeError(str(error)) from None
             if quote['planning_usd'] > max_estimate_usd:
@@ -125,10 +143,16 @@ class Client:
                           for root in roots)
             if method != 'GET' or not allowed:
                 raise SafeError('unsupported_request')
+        if method=='POST':
+            payload=self.protected(payload)
         body = json.dumps(payload).encode() if payload is not None else None
         req = urllib.request.Request(url, data=body, method=method, headers={
             'Authorization': 'Key ' + self.key, 'Content-Type': 'application/json',
             'Accept': 'application/json'})
+        if self.vault is not None:
+            from .privacy import HEADERS
+            for name,value in HEADERS.items():
+                req.add_header(name,value)
         try:
             with urllib.request.build_opener(NoRedirect()).open(req, timeout=30) as response:
                 raw = response.read(1024 * 1024 + 1)
@@ -368,7 +392,7 @@ class Engine:
         try:
             if policy and not policy.active():
                 return failure('settings_changed_request_new_confirmation',inference_submitted=False)
-            quote=self.client.quote(payload,model=model,max_estimate_usd=quote_limit)
+            quote=batch[0] if batch is not None and type(self.client) is Client else self.client.quote(payload,model=model,max_estimate_usd=quote_limit)
             if policy:
                 from .cost_policy import breakdown, cheaper, explanation
                 detail=breakdown(quote,limit)
@@ -475,7 +499,9 @@ class Engine:
                   'reference_count':len(images or []),
                   'num_images': count, 'settings': settings, 'session': self.session,
                   'consent_profile': profile_hash, 'consent_revision': revision}
-        if once or (batch is not None and not (policy and policy.scope)):
+        if getattr(self.client,'vault',None) is not None:
+            record['private_media']=True
+        if once or (batch is not None and (prepared.get('order_only') or not (policy and policy.scope))):
             record['one_time']=True
         if switch:
             record['original_hash']=switch[2]
@@ -562,7 +588,16 @@ class Engine:
                     if (not isinstance(images, list) or len(images) != count
                             or any(not isinstance(image, dict) or not media_url(image.get('url')) for image in images)):
                         raise SafeError('invalid_image_result')
+                    local=[]
                     for item in images:
+                        if record.get('private_media'):
+                            from .privacy import Vault
+                            try:
+                                vault=self.client.vault or Vault(self.client.key,self.journal.path.parent)
+                                path,(item['width'],item['height'])=vault.save(item['url'])
+                                local.append(str(path))
+                            except Exception:
+                                raise SafeError('private_result_not_ready') from None
                         if record.get('settings',{}).get('output_format')=='svg':
                             for k in ('width','height'):
                                 if type(item.get(k)) is not int or item[k]<=0:
@@ -587,6 +622,9 @@ class Engine:
                                      if all(record['requested_size'].get(k) is not None for k in ('width','height')) else None),
                                 'estimated_cost': record['quote'], 'actual_cost': None,
                                 'cost_consent': 'one_time' if record.get('one_time') else 'chat_profile', 'upscaled': False}
+                    if local:
+                        response['local_files']=local
+                        response['display_hint']='Use local_files for display. CDN links are owner-only.'
                     if record['model']==SPECIAL['upscale']:
                         response['upscaled']=True
                     if record['model']==SPECIAL['layers']:

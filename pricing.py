@@ -139,7 +139,7 @@ def input_estimate(endpoint, key, payload):
 def estimate_items(items,key):
     request = urllib.request.Request(API_ROOT + 'models/pricing/estimate',
         data=json.dumps({'items':items}).encode(),
-        headers={'Authorization':'Key '+key,'Accept':'application/json','Content-Type':'application/json'},
+        headers={'Authorization':'Key '+key,'Accept':'application/json','Content-Type':'application/json','X-Fal-Store-IO':'0'},
         method='POST')
     try:
         with urllib.request.build_opener(NoRedirect()).open(request, timeout=30) as reply:

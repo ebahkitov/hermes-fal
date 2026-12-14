@@ -13,7 +13,7 @@ from .publication import typography,wrap,star,copy_for
 
 
 def validate(spec):
-    if not isinstance(spec,dict) or set(spec)-{'title','style','characters','back','spine_mm','wrap_mm','activity','budget_usd'}:
+    if not isinstance(spec,dict) or set(spec)-{'title','style','characters','back','spine_mm','wrap_mm','activity','budget_usd','trim_mm','full_art'}:
         raise ValueError('invalid_book')
     for k in ('title','style','characters','back','activity'):
         v=spec.get(k,'')
@@ -21,6 +21,11 @@ def validate(spec):
             raise ValueError('invalid_book_text')
     if not spec.get('title','').strip():
         raise ValueError('book_title_required')
+    trim=spec.get('trim_mm',[148,210])
+    if not isinstance(trim,list) or len(trim)!=2 or not all(type(n) is int for n in trim) or not (120<=trim[0]<=250 and 180<=trim[1]<=320):
+        raise ValueError('invalid_trim')
+    if type(spec.get('full_art',False)) is not bool:
+        raise ValueError('invalid_layout')
     if 'budget_usd' in spec:
         n=spec['budget_usd']
         if type(n) not in (float,int) or not 0<n<=10000:
@@ -42,7 +47,28 @@ def render(folder,spec,pages,images):
     dark='#123D3D'
     rust='#A94330'
     gold='#DAA450'
-    w,h=148*mm,210*mm
+    from PIL import ImageOps
+    trim=spec.get('trim_mm',[148,210])
+    w,h=[v*mm for v in trim]
+    full=spec.get('full_art',False)
+    def plate(c,image):
+        spread=image.width>image.height
+        panels=2 if spread else 1
+        if spread and c.getPageNumber()%2:
+            bg(c)
+            c.setFillColor(HexColor(gold))
+            star(c,w/2,h/2,11)
+            c.showPage()
+        ratio=panels*w/h
+        iw=min(image.width,round(image.height*ratio))
+        ih=min(image.height,round(image.width/ratio))
+        cropped=ImageOps.fit(image,(iw,ih))
+        dpi.append(round(iw*72/(w*panels)))
+        for index in range(panels):
+            slab=cropped.crop((index*iw//panels,0,(index+1)*iw//panels,ih))
+            c.drawImage(ImageReader(slab),0,0,w,h,mask='auto')
+            c.showPage()
+
     dpi=[]
     def canvas(name):
         c=Canvas(str(folder/name),pagesize=(w,h),pageCompression=1)
@@ -127,8 +153,11 @@ def render(folder,spec,pages,images):
             y-=21
         end()
         bg(c)
-        art(c,image,h/2,w-78,h-126)
-        end()
+        if full:
+            plate(c,image)
+        else:
+            art(c,image,h/2,w-78,h-126)
+            end()
     if spec.get('activity'):
         bg(c)
         head(c,spec['activity'],h-76,15,dark)
@@ -148,11 +177,13 @@ def render(folder,spec,pages,images):
     c.showPage()
     count=c.getPageNumber()-1
     c.save()
-    return dict(pages=count,min_ppi=min(dpi),trim_mm=[148,210],spine_mm=spine/mm,wrap_mm=margin/mm)
+    return dict(pages=count,min_ppi=min(dpi),trim_mm=trim,spine_mm=spine/mm,wrap_mm=margin/mm)
 
 
 def publish(journal,sid,args,base,folder=None,reader=fetch):
     from PIL import Image,ImageOps
+    from .privacy import stored_reader
+    reader=stored_reader(journal,reader)
     if not isinstance(sid,str) or not sid.strip():
         raise ValueError('missing_chat')
     root=Path(base)/'books'/hashlib.sha256(sid.encode()).hexdigest()
@@ -241,6 +272,8 @@ def sheets(journal,sid,args,folder=None,reader=fetch):
     from reportlab.pdfgen.canvas import Canvas
     from reportlab.lib.units import mm
     from reportlab.lib.utils import ImageReader
+    from .privacy import stored_reader
+    reader=stored_reader(journal,reader)
     selected=review(journal,sid,args.get('jobs'))
     if not selected.get('success'):
         return selected
@@ -271,9 +304,7 @@ def sheets(journal,sid,args,folder=None,reader=fetch):
                     data=base64.b64encode(buf.getvalue()).decode()
                     height=100 if len(selected['scenes'])<=4 else 50
                     x,y=4+70*(i%2),5+height*(i//2)
-                    svg.append(f'<rect x="{x+2}" y="{y+2}" width="66" height="{height-4}" rx="7" fill="white"/>')
-                    svg.append(f'<image x="{x+5}" y="{y+5}" width="60" height="{height-10}" preserveAspectRatio="xMidYMid meet" href="data:image/png;base64,{data}"/>')
-                    svg.append(f'<path d="M{x+9} {y+2}h52a7 7 0 0 1 7 7v{height-18}a7 7 0 0 1 -7 7h-52a7 7 0 0 1 -7 -7v{18-height}a7 7 0 0 1 7 -7Z" stroke="#f08" stroke-width="0.08" fill="none"/>')
+                    svg.append(sticker(image,data,x,y,height))
                 else:
                     page=Image.new('RGB',image.size,'white')
                     page.paste(image,mask=image.getchannel('A'))
@@ -285,3 +316,27 @@ def sheets(journal,sid,args,folder=None,reader=fetch):
             c.save()
         path.rename(parent/name)
     return dict(success=True,file=str(parent/name),inference_submitted=False)
+
+
+def sticker(image,data,x,y,height):
+    # A single closed contour around the opaque silhouette with a white cutting margin.
+    from PIL import Image,ImageFilter
+    w,h=image.size
+    scale=min(60/w,(height-10)/h)
+    left=x+35-w*scale/2
+    top=y+height/2-h*scale/2
+    m=image.getchannel('A').resize((max(1,round(w*scale*4)),max(1,round(h*scale*4))),Image.Resampling.BOX)
+    frame=Image.new('L',(m.width+18,m.height+18))
+    frame.paste(m,(9,9))
+    m=frame.filter(ImageFilter.MaxFilter(15))
+    edge=[]
+    for j in range(m.height):
+        bounds=m.crop((0,j,m.width,j+1)).getbbox()
+        if bounds:
+            edge.append((left+(bounds[0]-9)/4,left+(bounds[2]-9)/4,top+(j-9)/4))
+    if not edge:
+        raise ValueError('empty_silhouette')
+    points=[(a,b) for a,_,b in edge]+[(a,b) for _,a,b in reversed(edge)]
+    contour='M'+' L'.join(f'{a:.3f} {b:.3f}' for a,b in points)+'Z'
+    return (f'<path d="{contour}" fill="white" stroke="#eeeeee" stroke-width="0.05"/>'
+            f'<image x="{left:.3f}" y="{top:.3f}" width="{w*scale:.3f}" height="{h*scale:.3f}" href="data:image/png;base64,{data}"/>')

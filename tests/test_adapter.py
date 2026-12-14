@@ -145,6 +145,19 @@ class AdapterTests(unittest.TestCase):
             self.assertEqual([x[1] for x in run.call_args.args[1]],[['left','right'],['right','left']])
             self.assertEqual(run.call_args.args[2]['model'],'openai/gpt-image-2.6/flare/text-to-image')
 
+    def test_multiple_per_scene(self):
+        self.ctx.rpcs['settings.set'](dict(scope='chat',stack='pro'),session_id='chat-authoritative')
+        args=dict(prompt='winter',series_prompts=['bridge','garden'],scene_sources=[['a','b'],['b','c']],
+                  scene_ratios=['landscape','portrait'],order_usd=.45)
+        batch=importlib.import_module(self.adapter.__name__+'.batch')
+        with patch.object(self.adapter,'prepare_references',side_effect=lambda paths,**kw:(paths,None)),patch.object(batch,'run_batch',return_value=dict(success=True)) as run:
+            self.assertTrue(self.generation(args)['success'])
+            self.assertEqual([x[1] for x in run.call_args.args[1]],args['scene_sources'])
+            self.assertEqual(run.call_args.kwargs['ratios'],args['scene_ratios'])
+            self.assertEqual(run.call_args.kwargs['order_usd'],.45)
+            self.assertFalse(self.generation(dict(args,scene_sources=[['a']]))['success'])
+            run.assert_called_once()
+
     def test_stack_edit_preflight_no_external_calls(self):
         sid='chat-authoritative'
         self.ctx.config['generation_max_estimate_usd']=.2
@@ -373,7 +386,7 @@ class AdapterTests(unittest.TestCase):
         self.assertEqual(entry['toolset'], 'fal_safe')
         self.assertEqual(entry['requires_env'], ['FAL_KEY'])
         schema = entry['schema']['parameters']
-        self.assertEqual(set(schema['properties']), {'prompt', 'requested_resolution','reference_images','mask_image','media','batch_images','series_prompts','pdf','markup_image','native','pages','operation','model_id','character_reference','paired_edit','book'})
+        self.assertEqual(set(schema['properties']), {'prompt', 'requested_resolution','reference_images','mask_image','media','batch_images','series_prompts','pdf','markup_image','native','pages','operation','model_id','character_reference','paired_edit','book','scene_sources','scene_ratios','order_usd'})
         self.assertEqual(schema['required'], ['prompt'])
         self.assertIs(schema['additionalProperties'], False)
         self.assertEqual(schema['properties']['prompt']['maxLength'], 4000)

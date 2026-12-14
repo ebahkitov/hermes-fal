@@ -662,6 +662,7 @@ function RateCard({tariffs,id,special}){
 const tierNames={economy:'Эконом',standard:'Средний',pro:'Топ',custom:'Пользовательский'}
 function StackEditor({snapshot,disabled,onSave,tariffs=null}) {
   const [tier,setTier]=useState(requestedTier)
+  const [query,setQuery]=useState('')
   const [groups,setGroups]=useState({custom:[],...snapshot.stacks})
   const defaults={custom:.03,...(snapshot.limits||{economy:.03,standard:.10,pro:.50})}
   const [limits,setLimits]=useState(defaults)
@@ -677,22 +678,24 @@ function StackEditor({snapshot,disabled,onSave,tariffs=null}) {
     h('small',null,'Оценка за одно изображение 1K. Итог зависит от запроса. Для специальных операций откройте тариф.'),
     h('div',{style:studioRow},...Object.entries(tierNames).map(([id,label])=>
       h(Button,{key:id,type:'button',size:'sm',variant:tier===id?'primary':'outline',disabled,
-        'aria-pressed':tier===id,onClick:()=>setTier(id)},label+' · '+groups[id].length))),
+        'aria-pressed':tier===id,onClick:()=>{setQuery('');setTier(id)}},label+' · '+groups[id].length))),
     h('label',{style:studioStack},'Порог за запрос, USD · '+tierNames[tier],
       h('input',{key:tier,type:'text',inputMode:'decimal',disabled,value:limits[tier],
         style:{width:'100%',boxSizing:'border-box',padding:8,borderRadius:6,border:'1px solid var(--ui-stroke-secondary)'},
         onChange:e=>setLimits({...limits,[tier]:e.target.value})})),
     !validPrices&&h('span',{role:'alert'},'Введите сумму от 0,001 до 10 USD для каждого набора.'),
-    h('small',null,'В чате достаточно одного согласия для всех настроенных наборов. При превышении Hermes проверит более дешёвые модели. Общий лимит обязателен.'),
+    h('input',{type:'search',placeholder:'Поиск модели',value:query,'aria-label':'Поиск модели',onChange:e=>setQuery(e.target.value),
+        style:{padding:'8px 12px',borderRadius:12,border:'1px solid var(--ui-stroke-secondary)',background:'var(--ui-bg-secondary)',color:'inherit',width:'100%',boxSizing:'border-box'}}),
+    h('small',null,'Фото и серии · доступ владельцу FAL. Копии сохраняются локально. Для разовой серии укажите бюджет в чате.'),
     h('small',null,'Первая совместимая модель имеет приоритет. Добавьте хотя бы одну модель генерации. Пустой пользовательский набор отключён.'),
-    ...[...ids,...choices.map(c=>c.id).filter(id=>!ids.includes(id))].map(id=>{
+    ...[...ids,...choices.map(c=>c.id).filter(id=>!ids.includes(id))].filter(id=>(id+' '+(byId.get(id)?.label||'')).toLowerCase().includes(query.trim().toLowerCase())).map(id=>{
       const checked=ids.includes(id),row=byId.get(id)
-      return h('div',{key:id,style:{...studioRow,justifyContent:'space-between',padding:'4px 0'}},
+      return h('div',{key:id,style:{...studioRow,justifyContent:'space-between',padding:'6px 10px',borderRadius:12,background:checked?'var(--ui-bg-secondary, #edf2fb)':'transparent'}},
         h('div',{style:{display:'grid',gap:3,flex:'1 1 210px',minWidth:0,overflowWrap:'anywhere'}},
         h('label',{style:{overflowWrap:'anywhere'}},h('input',{type:'checkbox',disabled,checked,
           onChange:()=>update(checked?ids.filter(x=>x!==id):[...ids,id])}),' ',row?.label||id),
         h(RateCard,{tariffs,id,special:row?.special})),
-        checked&&!row?.special&&id!==ids[0]?studioButton('На первое место',()=>update([id,...ids.filter(x=>x!==id)]),disabled):null)
+        checked&&!row?.special&&id!==ids[0]?h('button',{type:'button',disabled,title:'На первое место','aria-label':'На первое место',onClick:()=>update([id,...ids.filter(x=>x!==id)]),style:{background:'transparent',color:'var(--ui-accent,#3478ce)',cursor:'pointer',border:0,fontSize:13,padding:6}},'↑ Приоритет'):null)
     }),
     !valid&&h('span',{role:'alert'},'Добавьте модель генерации в каждый набор.'),
     studioButton('Сохранить наборы',()=>onSave(groups,prices),disabled||!valid||!validPrices||(JSON.stringify(groups)===JSON.stringify({custom:[],...snapshot.stacks})&&JSON.stringify(prices)===JSON.stringify(defaults))))

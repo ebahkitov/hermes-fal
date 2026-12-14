@@ -95,6 +95,8 @@ def export(journal,sid,jobs,folder=None,reader=fetch,pages=None):
         return inspection
     urls=[scene['url'] for scene in inspection['scenes']]
     try:
+        from .privacy import stored_reader
+        reader=stored_reader(journal,reader)
         return write_pdf(urls,folder or Path.home()/'Downloads'/'FAL Studio',reader,pages)
     except Exception:
         return dict(success=False,error_type='pdf_export_failed',retry_generation=False)
