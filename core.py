@@ -93,12 +93,8 @@ class Client:
             if quote['planning_usd'] > max_estimate_usd:
                 raise SafeError('estimate_exceeds_local_limit')
             return quote
-        size = payload['image_size']
-        # Round UP to whole MP; conservative planning value, not a FAL billing cap.
-        units = math.ceil(size['width'] * size['height'] / 1_000_000) * payload.get('num_images', 1)
-        if model == 'fal-ai/flux-2/klein/9b/edit':
-            # This endpoint charges one additional MP per resized source image.
-            units += len(payload.get('image_urls', []))
+        from .pricing import mp_units
+        units=mp_units(model,payload)
         estimate = round(units * row['unit_price'], 8)
         if estimate > max_estimate_usd:
             raise SafeError('estimate_exceeds_local_limit')

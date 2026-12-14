@@ -318,6 +318,14 @@ def register(ctx):
         except (ValueError,TypeError):
             return json.dumps(failure('unsupported_model_control',inference_submitted=False))
         pages=args.get('pages')
+        if 'book' in args:
+            from .books import validate as validate_book
+            try:
+                validate_book(args['book'])
+                if not pages or not args.get('series_prompts') or settings.get('num_images',1)!=1 or custom.get('num_images',1)!=1:
+                    raise ValueError()
+            except (TypeError,ValueError):
+                return json.dumps(failure('book_requires_title_series_and_pages',inference_submitted=False))
         pdf=args.get('pdf') is True or pages is not None
         if pages is not None:
             from .publication import copy_for
@@ -353,7 +361,7 @@ def register(ctx):
             engine.budget=Budget(ceiling,active,tuple(alternatives),args.get('requested_resolution'),grant)
         if 'batch_images' in args or 'series_prompts' in args:
             from .batch import run_batch
-            keys = set(args) - {'character_reference','model_id','prompt', 'media', 'requested_resolution','pdf','native','pages'}
+            keys = set(args) - {'character_reference','model_id','prompt', 'media', 'requested_resolution','pdf','native','pages','book'}
             if keys not in ({'batch_images'}, {'series_prompts'}):
                 return json.dumps(failure('ambiguous_batch', inference_submitted=False))
             photos = 'batch_images' in args
@@ -373,7 +381,10 @@ def register(ctx):
                 return json.dumps(failure('invalid_batch_sources', inference_submitted=False))
             result=run_batch(engine,items,settings,request_token,active,
                              args.get('requested_resolution'),native=custom)
-            if pdf:
+            if 'book' in args and result.get('success'):
+                result['document']=book_result(dict(book=args['book'],pages=pages,jobs=[r['job_id'] for r in result['results']]),session)
+                result['display_hint']='Return block PDF, cover PDF, ZIP and revision. If export failed, reuse completed jobs via fal_safe_photo book. No paid retries.'
+            elif pdf:
                 attach(result,Journal(data_directory()),session,pages)
             return report(result)
         extra={'native':custom} if custom else {}
@@ -431,11 +442,29 @@ def register(ctx):
         'description':'For illustrated material, stories and editorial layouts always compose matching text in the user language. One object per output in order. Automatically creates ONE typeset PDF. No mode selection.',
         'items':{'type':'object','additionalProperties':False,'properties':{
             'title':{'type':'string','maxLength':110},'text':{'type':'string','maxLength':1400}}}}
+    book_schema={'type':'object','additionalProperties':False,'properties':{
+        'title':{'type':'string','maxLength':90},'style':{'type':'string','maxLength':2000},
+        'characters':{'type':'string','maxLength':2000},'back':{'type':'string','maxLength':500},
+        'activity':{'type':'string','maxLength':250},
+        'spine_mm':{'type':'number','minimum':0,'maximum':60},
+        'wrap_mm':{'type':'number','minimum':0,'maximum':30}},
+        'description':'For print books include title, character and style notes, back blurb and optional activity. Only set binding sizes when provided. Outputs A5 block, cover PDF and ZIP.'}
+    def book_result(args,sid):
+        from .books import publish,sheets
+        try:
+            if args.get('operation') in ('coloring','stickers'):
+                return sheets(Journal(data_directory()),sid,args)
+            return publish(Journal(data_directory()),sid,args,data_directory())
+        except Exception as exc:
+            code=str(exc) if type(exc)==ValueError and str(exc).replace('_','').isalpha() and str(exc).isascii() else 'book_export_failed'
+            return dict(success=False,error_type=code,retry_generation=False)
     def photo(args,**kwargs):
         from .native_photo import FIELDS
         from .illustrations import export
         from .catalog import MODEL_BY_ID
         sid=chat_identity()
+        if args.get('operation') in ('book','inspect_book','coloring','stickers'):
+            return json.dumps(book_result(args,sid),ensure_ascii=False)
         if args.get('operation')=='review':
             from .illustrations import review
             return json.dumps(review(Journal(data_directory()),sid,args.get('jobs')),ensure_ascii=False)
@@ -467,9 +496,12 @@ def register(ctx):
                                markup=model.startswith('openai/gpt-image-2.6/')),ensure_ascii=False)
     ctx.register_tool(name='fal_safe_photo',toolset='fal_safe',handler=photo,
         description='Read active model controls or assemble one PDF from existing images without inference.',
-        schema={'name':'fal_safe_photo','description':'Use plan to find compatible models within the saved set. Use capabilities before native controls. For review or PDF pass ordered job IDs from this chat. Review returns images for vision_analyze, not a visual verdict. Replace only the rejected job ID to reassemble a PDF. No generation.',
+        schema={'name':'fal_safe_photo','description':'For coloring supply finished line-art jobs for an A5 PDF. For stickers supply up to eight transparent cutouts for a rounded label SVG. For print books use book with ordered jobs, book.title and pages. inspect_book reads revision. To update pass book operation with revision and changes by scene number only. Use plan to find compatible models within the saved set. Use capabilities before native controls. For review or PDF pass ordered job IDs from this chat. Review returns images for vision_analyze, not a visual verdict. Replace only the rejected job ID to reassemble a PDF. No generation.',
                 'parameters':{'type':'object','additionalProperties':False,'required':['operation'],
-                              'properties':{'pages':pages_schema,'operation':{'type':'string','enum':['capabilities','pdf','plan','review']},
+                              'properties':{'pages':pages_schema,'operation':{'type':'string','enum':['capabilities','pdf','plan','review','book','inspect_book','coloring','stickers']},
+                                            'revision':{'type':'string'},'book':book_schema,
+                                            'changes':{'type':'array','maxItems':48,'items':{'type':'object','required':['scene'],'additionalProperties':False,
+                                            'properties':{'scene':{'type':'integer','minimum':1},'title':{'type':'string'},'text':{'type':'string'},'job':{'type':'string'}}}},
                                             'model_id':{'type':'string','description':'Inspect controls for a model returned by plan.'},
                                             'references':{'type':'integer','minimum':0,'maximum':16,'description':'Input count per output. Use 1 for independent batch edits.'},
                                             'mask':{'type':'boolean'},'markup':{'type':'boolean'},
@@ -489,7 +521,7 @@ def register(ctx):
                     'markup_image': {'type':'string','description':'Explicit transparent PNG annotation attachment for GPT Image 2.6 edits, without a mask.'},
                     'operation':{'type':'string','enum':list(SPECIAL),
                         'description':'Only for explicitly requested specialist operations. No silent model changes. Omit for normal image generation or editing.'},
-                    'pages':pages_schema,
+                    'pages':pages_schema,'book':book_schema,
                     'pdf': {'type':'boolean','description':'If requested, also return all static images together in one local PDF, in order.'},
                     'batch_images': {'type':'array','minItems':2,'maxItems':12,
                         'items':{'type':'string','maxLength':4096},
@@ -621,7 +653,8 @@ def register(ctx):
             if error in (None,'catalog_http_404'):
                 extra,_=service.rates([isolated],key)
                 rates.update(extra)
-            return {'rates':rates,'edits':{r['id']:r['edit_endpoint'] for r in MODEL_CATALOG if r.get('edit_endpoint')}}
+            from .rate_card import card
+            return {'rates':rates,'examples':card(rates,key),'edits':{r['id']:r['edit_endpoint'] for r in MODEL_CATALOG if r.get('edit_endpoint')}}
         result=catalog_service().snapshot(refresh=params.get('refresh') is True)
         result['billing_key_configured']=billing_configured()
         return with_sets(result)

@@ -645,6 +645,20 @@ function photoChoices(catalog, tier, use) {
 }
 
 let requestedTier='economy'
+function RateCard({tariffs,id,special}){
+  if(!tariffs||tariffs.missing_key)return h('small',null,tariffs?'Добавьте ключ FAL':'Загрузка цен…')
+  const rows=tariffs.examples?.[id], one=rows?.['1']
+  const money=n=>Number.isFinite(n)?'≈ $'+Number(n.toFixed(5)).toLocaleString('ru-RU',{maximumFractionDigits:5}):'нет оценки'
+  const line=r=>r?money(r.create)+('edit' in r?' · правка '+money(r.edit):''):'недоступно'
+  return h('div',{style:{fontSize:12,lineHeight:1.55,color:'var(--ui-text-secondary)'}},
+    !special&&h('span',null,'1K · '+(one?line(one):'нет оценки')),
+    h('details',null,h('summary',{style:{cursor:'pointer',fontSize:11,color:'var(--ui-accent, #3478ce)'}},'Цены подробнее'),
+      h('div',{style:{padding:10,borderRadius:10,background:'var(--ui-bg-secondary)',fontVariantNumeric:'tabular-nums'}},
+        rows&&[1,2,4,8].map(k=>h('div',{key:k,style:{padding:'3px 0'}},k+'K · '+(k*1024)+' × '+(k*1024)+' — '+line(rows[k]))),
+        rows&&h('div',null,'Квадрат, быстро, PNG. Размер номинальный. Правка — один пример FAL. '+(one?.rounded?'Мегапиксели округлены вверх.':'')),
+        h('div',null,'Тариф за единицу · '+priceLabel(tariffs.rates?.[id])),
+        tariffs.edits?.[id]&&h('div',null,'Правка · '+priceLabel(tariffs.rates?.[tariffs.edits[id]])))))
+}
 const tierNames={economy:'Эконом',standard:'Средний',pro:'Топ',custom:'Пользовательский'}
 function StackEditor({snapshot,disabled,onSave,tariffs=null}) {
   const [tier,setTier]=useState(requestedTier)
@@ -660,7 +674,7 @@ function StackEditor({snapshot,disabled,onSave,tariffs=null}) {
   const update=list=>setGroups({...groups,[tier]:list})
   return h('section',{style:{...studioStack,border:'1px solid var(--ui-stroke-secondary)',borderRadius:12,padding:14}},
     h('strong',null,'Наборы моделей'),
-    h('small',null,'Тарифы FAL за единицу. Итог зависит от параметров и числа изображений.'),
+    h('small',null,'Оценка за одно изображение 1K. Итог зависит от запроса. Для специальных операций откройте тариф.'),
     h('div',{style:studioRow},...Object.entries(tierNames).map(([id,label])=>
       h(Button,{key:id,type:'button',size:'sm',variant:tier===id?'primary':'outline',disabled,
         'aria-pressed':tier===id,onClick:()=>setTier(id)},label+' · '+groups[id].length))),
@@ -677,9 +691,7 @@ function StackEditor({snapshot,disabled,onSave,tariffs=null}) {
         h('div',{style:{display:'grid',gap:3,flex:'1 1 210px',minWidth:0,overflowWrap:'anywhere'}},
         h('label',{style:{overflowWrap:'anywhere'}},h('input',{type:'checkbox',disabled,checked,
           onChange:()=>update(checked?ids.filter(x=>x!==id):[...ids,id])}),' ',row?.label||id),
-        h('small',{style:{color:'var(--ui-text-secondary)'}},!tariffs?'Загрузка тарифа…':tariffs.missing_key?'Добавьте ключ FAL':
-          (row?.special?'Операция · ':'Создание · ')+priceLabel(tariffs.rates?.[id])+
-          (tariffs.edits?.[id]?'  /  Правка · '+priceLabel(tariffs.rates?.[tariffs.edits[id]]):''))),
+        h(RateCard,{tariffs,id,special:row?.special})),
         checked&&!row?.special&&id!==ids[0]?studioButton('На первое место',()=>update([id,...ids.filter(x=>x!==id)]),disabled):null)
     }),
     !valid&&h('span',{role:'alert'},'Добавьте модель генерации в каждый набор.'),

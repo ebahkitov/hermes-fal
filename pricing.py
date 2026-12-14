@@ -105,22 +105,8 @@ def input_estimate(endpoint, key, payload):
     """
     if not valid_endpoint(endpoint) or not key or not isinstance(payload, dict):
         raise PreflightError('invalid_estimate_request')
-    request = urllib.request.Request(API_ROOT + 'models/pricing/estimate',
-        data=json.dumps({'items':[{'endpoint_id':endpoint,'input':payload}]}).encode(),
-        headers={'Authorization':'Key '+key,'Accept':'application/json','Content-Type':'application/json'},
-        method='POST')
+    result=estimate_items([{'endpoint_id':endpoint,'input':payload}],key)
     try:
-        with urllib.request.build_opener(NoRedirect()).open(request, timeout=30) as reply:
-            raw=reply.read(MAX_RESPONSE_BYTES+1)
-    except urllib.error.HTTPError as error:
-        code=error.code; error.close()
-        raise PreflightError('estimate_http_'+str(code)) from None
-    except (urllib.error.URLError, OSError, TimeoutError):
-        raise PreflightError('estimate_network_error') from None
-    try:
-        if len(raw)>MAX_RESPONSE_BYTES:
-            raise ValueError('too_large')
-        result=json.loads(raw)
         items=result.get('items')
         if (result.get('currency')!='USD' or result.get('status')!='complete'
                 or not isinstance(items,list) or len(items)!=1):
@@ -148,6 +134,37 @@ def input_estimate(endpoint, key, payload):
                 'tariff_signature':signature, 'pricing_source':'input_estimate'}
     except (ValueError,TypeError,KeyError,AttributeError,InvalidOperation):
         raise PreflightError('complete_input_estimate_unavailable') from None
+
+
+def estimate_items(items,key):
+    request = urllib.request.Request(API_ROOT + 'models/pricing/estimate',
+        data=json.dumps({'items':items}).encode(),
+        headers={'Authorization':'Key '+key,'Accept':'application/json','Content-Type':'application/json'},
+        method='POST')
+    try:
+        with urllib.request.build_opener(NoRedirect()).open(request, timeout=30) as reply:
+            raw=reply.read(MAX_RESPONSE_BYTES+1)
+    except urllib.error.HTTPError as error:
+        code=error.code; error.close()
+        raise PreflightError('estimate_http_'+str(code)) from None
+    except (urllib.error.URLError, OSError, TimeoutError):
+        raise PreflightError('estimate_network_error') from None
+    try:
+        if len(raw)>MAX_RESPONSE_BYTES:
+            raise ValueError('too_large')
+        return json.loads(raw)
+    except (ValueError,TypeError):
+        raise PreflightError('invalid_response') from None
+
+
+def mp_units(model,payload):
+    size = payload['image_size']
+    # Round UP to whole MP; conservative planning value, not a FAL billing cap.
+    units = math.ceil(size['width'] * size['height'] / 1_000_000) * payload.get('num_images', 1)
+    if model == 'fal-ai/flux-2/klein/9b/edit':
+        # This endpoint charges one additional MP per resized source image.
+        units += len(payload.get('image_urls', []))
+    return units
 
 
 def main(argv=None):
