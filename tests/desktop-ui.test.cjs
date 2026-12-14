@@ -714,6 +714,22 @@ test('composer persists opt-in, respects busy state and clears stale blue on cha
   assert.equal(render().active,false)
 })
 
+test('stack limits use scoped writes with the previous values',async()=>{
+  const f=bridgeFixture()
+  f.catalog=api.createCatalogClient(f.bridge,f.epoch)
+  const scope=f.catalog.capture()
+  const stacks={economy:['x'],standard:['y'],pro:['z']}
+  const previous={economy:.03,standard:.1,pro:.5}
+  const limits={...previous,economy:.04}
+  f.bridge.request=async(method,params)=>{
+    assert.equal(method,'plugin.fal-safe.catalog.set')
+    assert.deepEqual(params.limits,limits)
+    assert.deepEqual(params.prior_limits,previous)
+    return {models:[],enabled_ids:[],stacks,limits}
+  }
+  assert.equal((await f.catalog.stacks(scope,stacks,stacks,limits,previous)).limits.economy,.04)
+})
+
 test('studio binds gallery and budget to the active chat', async () => {
   const f = bridgeFixture()
   f.bridge.profileRoutes = async () => [{connectionId:'computer-a',profile:'default',targetProfile:'default'}]

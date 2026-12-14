@@ -62,6 +62,6 @@ class TestSource(unittest.TestCase):
     self.assertFalse(native(args,lambda n:fal,preferred='other')['success'])
 
  def test_edit_requests(self):
-    for text in ('ПОменяй лица местами на фотографиях','Убери фон','Отредактируй фото','Swap faces'):
+    for text in ('ПОменяй лица местами на фотографиях','Убери фон','Отредактируй фото','Swap faces','А теперь с помощью FAL'):
         self.assertTrue(image_request(text),text)
     self.assertFalse(image_request('Проанализируй фото'))

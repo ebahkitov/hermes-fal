@@ -257,6 +257,7 @@ def failure(error, **extra):
 
 class Engine:
     def __init__(self, client, journal, consent, session, *, clock=time.monotonic, sleep=time.sleep):
+        self.budget = None
         self.client, self.journal, self.consent, self.session = client, journal, consent, session
         self.clock, self.sleep = clock, sleep
 
@@ -336,7 +337,7 @@ class Engine:
                                  width=None, height=None, requires_nsfw_flags=False,
                                  safety_policy='wan_input_output'), request_token, None, None)
 
-    def _submit(self, prepared, request_token, images, mask, *, batch=None):
+    def _submit(self, prepared, request_token, images, mask, *, batch=None, switch=None):
         settings = prepared['settings']
         width, height = prepared['width'], prepared['height']
         model, aspect_ratio = prepared['model'], settings['aspect_ratio']
@@ -357,14 +358,46 @@ class Engine:
         legacy_hash = hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()
         prior = self.journal.get(digest)
         if prior:
-            if request_token is not None and prior['payload_hash'] != payload_hash:
+            if request_token is not None and payload_hash not in (prior['payload_hash'],prior.get('original_hash')):
                 return failure('request_token_reused_with_different_input', inference_submitted=False)
             return self.recover(digest)
         unresolved = self.journal.unresolved(payload_hash) or (self.journal.unresolved(legacy_hash) if model == MODEL else None)
         if unresolved:
             return self.recover(unresolved)
+        limit=settings['max_estimate_usd']
+        policy=self.budget if request_token and model!=VIDEO else None
+        quote_limit=10 if policy else limit
+        extra_notice=''
+        detail={}
         try:
-            quote = self.client.quote(payload, model=model, max_estimate_usd=settings['max_estimate_usd'])
+            if policy and not policy.active():
+                return failure('settings_changed_request_new_confirmation',inference_submitted=False)
+            quote=self.client.quote(payload,model=model,max_estimate_usd=quote_limit)
+            if policy:
+                from .cost_policy import breakdown, cheaper, explanation
+                detail=breakdown(quote,limit)
+                if switch:
+                    if switch[0]!=quote:
+                        return failure('price_changed_request_new_confirmation',inference_submitted=False)
+                    extra_notice=switch[1]
+                if detail['excess_usd'] and batch is None and not switch:
+                    extra_notice=f"Исходная модель {model}. "+explanation(quote,limit)
+                    choice=cheaper(self,[(prepared,images or [],quote)],mask)
+                    if choice:
+                        alternative,_,price=choice[0]
+                        return self._submit(alternative,request_token,images,mask,
+                            switch=(price,extra_notice+'Предлагается более дешёвая модель. ',payload_hash))
+                if detail['planning_usd']>policy.ceiling:
+                    return failure('estimate_exceeds_local_limit',inference_submitted=False,
+                                   ceiling_usd=policy.ceiling,**detail)
+                if detail['excess_usd'] and batch is None:
+                    from .studio import options, totals
+                    from decimal import Decimal
+                    cap=options(self.journal,self.session)['cap']
+                    if cap is not None:
+                        with self.journal.connect() as db:
+                            if totals(db,self.session)[1]+Decimal(str(detail['planning_usd']))>Decimal(str(cap)):
+                                return failure('local_budget_exhausted_or_invalid',inference_submitted=False,**detail)
         except SafeError as error:
             return failure(str(error), inference_submitted=False)
         profile = {'model': model, 'steps': steps, 'quality': settings['quality'],
@@ -410,19 +443,26 @@ class Engine:
         custom = 'native' in profile
         if custom:
             notice = notice.split('Разрешить эту')[0] + 'Только этот запрос. Разметка PNG: ' + ('да' if profile['markup'] else 'нет') + '\n' + json.dumps(profile['native'],ensure_ascii=False) + '\n' + json.dumps(payload['prompt'],ensure_ascii=False)
-        needs_consent = batch is None and (custom or model == VIDEO or previous_profile != profile_hash)
+        once=bool(extra_notice) or custom
+        if extra_notice:
+            if not custom:
+                notice=notice.split('Разрешить эту')[0]+json.dumps(payload['prompt'],ensure_ascii=False)
+            notice=extra_notice+'Разрешить только этот запрос без изменения лимитов?\n'+notice
+        needs_consent = batch is None and (once or model == VIDEO or previous_profile != profile_hash)
         if needs_consent and self.consent(notice) != 'accept':
-            return failure('cost_consent_declined', inference_submitted=False)
+            return failure('cost_consent_declined', inference_submitted=False,**detail)
         try:
-            if self.client.quote(payload, model=model, max_estimate_usd=settings['max_estimate_usd']) != quote:
+            if self.client.quote(payload, model=model, max_estimate_usd=quote_limit) != quote:
                 self.journal.revoke_consent(self.session)
                 return failure('price_changed_request_new_confirmation', inference_submitted=False)
         except SafeError as error:
             return failure(str(error), inference_submitted=False)
-        if custom and batch is None:
+        if policy and not policy.active():
+            return failure('settings_changed_request_new_confirmation',inference_submitted=False)
+        if once and batch is None:
             # One request only. Journal.reserve still compares the original grant and revision.
             profile_hash=previous_profile
-        if needs_consent and not custom and not self.journal.grant_consent(self.session, profile_hash, revision):
+        if needs_consent and not once and not self.journal.grant_consent(self.session, profile_hash, revision):
             return failure('settings_changed_request_new_confirmation', inference_submitted=False)
         record = {'state': 'SUBMITTING', 'model': model, 'aspect_ratio': aspect_ratio,
                   'quote': quote, 'safety_checker': True, 'created_at': time.time(),
@@ -431,6 +471,10 @@ class Engine:
                   'reference_count':len(images or []),
                   'num_images': count, 'settings': settings, 'session': self.session,
                   'consent_profile': profile_hash, 'consent_revision': revision}
+        if once or batch is not None:
+            record['one_time']=True
+        if switch:
+            record['original_hash']=switch[2]
         from .studio import options
         if options(self.journal, self.session)['remember']:
             record['prompt'] = payload['prompt']
@@ -538,7 +582,7 @@ class Engine:
                                                             for item in images for k in ('width', 'height'))
                                      if all(record['requested_size'].get(k) is not None for k in ('width','height')) else None),
                                 'estimated_cost': record['quote'], 'actual_cost': None,
-                                'cost_consent': 'chat_profile', 'upscaled': False}
+                                'cost_consent': 'one_time' if record.get('one_time') else 'chat_profile', 'upscaled': False}
                     if record['model']==SPECIAL['upscale']:
                         response['upscaled']=True
                     if record['model']==SPECIAL['layers']:

@@ -290,6 +290,22 @@ def register(ctx):
                 return json.dumps(failure('one_title_and_text_per_image_required',inference_submitted=False))
         if pdf and custom.get('output_format') in ('gif','svg'):
             return json.dumps(failure('pdf_static_images_only',inference_submitted=False))
+        engine=make_engine(session)
+        ceiling=preferences().effective(session)['max_estimate_usd'] if group else None
+        def active():
+            return (interactive_chat_allowed() and chat_identity() == session
+                    and source(data_directory(),session)=='fal'
+                    and preferences().stack(session)==(saved_settings,group,members)
+                    and (not group or preferences().effective(session)['max_estimate_usd']==ceiling))
+        if group and request_token:
+            from .cost_policy import Budget
+            alternatives=[]
+            if not (operation or custom or 'model_id' in args or args.get('markup_image')):
+                for row in plan(saved_settings,requirements,members,group)['options']:
+                    if row['model_id']!=settings['model'] and not native_values(engine.journal,session,row['endpoint']):
+                        alternatives.append(select(saved_settings,row['model_id'],requirements['references'],requirements['mask'],
+                                                   False,requirements['requested_resolution'],members))
+            engine.budget=Budget(ceiling,active,tuple(alternatives),args.get('requested_resolution'))
         if 'batch_images' in args or 'series_prompts' in args:
             from .batch import run_batch
             keys = set(args) - {'character_reference','model_id','prompt', 'media', 'requested_resolution','pdf','native','pages'}
@@ -310,11 +326,7 @@ def register(ctx):
                          if photos else (args['prompt'] + '\n' + v, shared) for v in values]
             except Exception:
                 return json.dumps(failure('invalid_batch_sources', inference_submitted=False))
-            def active():
-                return (interactive_chat_allowed() and chat_identity() == session
-                        and source(data_directory(), session) == 'fal'
-                        and preferences().stack(session) == (saved_settings,group,members))
-            result=run_batch(make_engine(session),items,settings,request_token,active,
+            result=run_batch(engine,items,settings,request_token,active,
                              args.get('requested_resolution'),native=custom)
             if pdf:
                 attach(result,Journal(data_directory()),session,pages)
@@ -339,9 +351,9 @@ def register(ctx):
                 prepared=prepare_special(operation,args.get('prompt'),refs,custom,settings['max_estimate_usd'])
             except (TypeError,ValueError):
                 return json.dumps(failure('invalid_special_input',inference_submitted=False))
-            result=make_engine(session)._submit(prepared,request_token,refs,None)
+            result=engine._submit(prepared,request_token,refs,None)
         else:
-            result = make_engine(session).generate(args.get('prompt'), settings=settings, request_token=request_token,
+            result = engine.generate(args.get('prompt'), settings=settings, request_token=request_token,
                                                    requested_resolution=args.get('requested_resolution'), **extra)
         if result.get('error_type')=='estimate_http_413':
             result['display_hint']=('FAL rejected the price estimate before inference. Do not retry or remove references. '
@@ -413,7 +425,7 @@ def register(ctx):
                     'prompt': {'type': 'string', 'minLength': 1, 'maxLength': 4000},
                     'media': {'type':'string','enum':['image','video'],
                               'description':'Default image. Only for explicit text-to-video requests use video (Wan, 580p, 16:9, 81 frames, prompt only).'},
-                    'model_id': {'type':'string','description':'One request only. From fal_safe_photo plan, within current tier. Honor explicit user choice. Never retry with another model.'},
+                    'model_id': {'type':'string','description':'Only specify model_id when explicitly named by the user. Otherwise omit it for automatic compatible price selection. Never retry.'},
                     'native': {'type':'object','description':'Only explicit extra model controls from fal_safe_photo capabilities for the exact operation. Never set URLs or safety options.'},
                     'markup_image': {'type':'string','description':'Explicit transparent PNG annotation attachment for GPT Image 2.6 edits, without a mask.'},
                     'operation':{'type':'string','enum':list(SPECIAL),
@@ -455,7 +467,10 @@ def register(ctx):
     ctx.register_rpc('studio', studio)
 
     def enrich(snapshot):
-        snapshot['stack']=preferences().stack(snapshot['session_id'])[1]
+        stack=preferences().stack(snapshot['session_id'])
+        snapshot['stack']=stack[1]
+        if stack[1]:
+            snapshot['effective_limit']=stack[0]['max_estimate_usd']
         snapshot['image_source']=source(data_directory(),snapshot['session_id'])
         if snapshot['image_source']=='chat' or snapshot['stack']:
             snapshot['enabled_ids']=[]
@@ -523,6 +538,7 @@ def register(ctx):
     def with_sets(result):
         from .specialists import SPECIAL
         result['stacks']=preferences().sets()
+        result['limits']=preferences().limits()
         result['choices']=[dict(id=r['id'],label=r['display']) for r in MODEL_CATALOG]+[
             dict(id=e,label=e,special=True) for e in SPECIAL.values()]
         return result
@@ -533,7 +549,7 @@ def register(ctx):
     ctx.register_rpc('catalog.get',get_catalog)
     def set_catalog(params,**kwargs):
         if 'stacks' in params:
-            preferences().save_sets(params['stacks'],params.get('previous'))
+            preferences().save_sets(params['stacks'],params.get('previous'),params.get('limits'),params.get('prior_limits'))
             return get_catalog({})
         result=catalog_service().set_enabled(params.get('enabled_ids'))
         result['billing_key_configured']=billing_configured()

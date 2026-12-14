@@ -7,6 +7,8 @@ def image_request(text):
     if not isinstance(text,str):return False
     s=text.casefold()[:5000]
     if re.search(r'не (генерируй|создавай|рисуй)|без генерации|напиши промпт|проверь|проанализируй|как (создать|сгенерировать)|do not generate',s):return False
+    if re.fullmatch(r'\s*(?:а\s+)?(?:теперь|повтори|сделай|давай)(?:\s+то же самое)?\s+(?:с помощью|через|с)\s+(?:fal(?:\.ai)?|фал)[.!?\s]*',s):
+        return True
     if re.search(r'(?m)^\s*карточка товара\s*[:—-]\s*(?:заголовок|подзаголовок|стиль|фон|дизайн|референс)',s):return True
     if re.search(r'\b(?:поменяй|замени|переставь|измени|обработай|отретушируй|отредактируй|перекрась|убери|удали|увеличь|вырежи|раздели|edit|retouch|swap|replace|remove|upscale)\b.{0,100}\b(?:лиц[аоеу]?|фон(?:а|ом|е|ы|у)?|фото\w*|изображ\w*|картин\w*|сним\w*|сло[ия]|faces?|background|photos?|images?)\b',s,re.S):
         return True
@@ -30,8 +32,8 @@ def guide(mode):
     if mode=='video':
         return {'context':'For this explicit short video request use fal_safe_generate with media=video and prompt only. Wan 580p 16:9, 81 frames. Clarify incompatible requests. No retries. Return the video URL.'}
     tool='chat_image_generate' if mode=='chat' else 'fal_safe_generate'
-    planning = ('For a series with one user-provided character image, pass character_reference and plan for one input. For quality review call fal_safe_photo review with ordered jobs, then vision_analyze. Before editing, use fal_safe_photo operation plan with input count per output and mask/markup requirements. '
-                'Prefer the saved model when compatible. If incompatible, explain the proposed compatible model and pass model_id for this call only. '
+    planning = ('For a series with one user-provided character image, pass character_reference and plan for one input. For quality review call fal_safe_photo review with ordered jobs, then vision_analyze. For ordinary edits call fal_safe_generate directly with attachments. Automatic matching and price checks are included. '
+                'Omit model_id unless explicitly named. Never retry on cancellation. '
                 'Respect named models. Never substitute a named model or retry. For specialist operations use capabilities instead. '
                 'For publication or requested quality review use vision_analyze if available on the returned images. '
                 'Report any defects, ask before paid corrections. Never claim unperformed review. ') if mode=='fal' else ''

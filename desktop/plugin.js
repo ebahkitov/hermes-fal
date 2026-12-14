@@ -228,9 +228,9 @@ function createCatalogClient(bridge, epoch) {
       await checkPluginRpc(bridge, scope, current)
       return unpack(await requestScoped(bridge, scope, `plugin.${PLUGIN}.catalog.get`, { refresh: !!refresh }, current), scope)
     },
-    async stacks(scope, stacks, previous) {
+    async stacks(scope, stacks, previous, limits, prior_limits) {
       check(scope)
-      return unpack(await requestScoped(bridge,scope,`plugin.${PLUGIN}.catalog.set`,{stacks,previous},current),scope)
+      return unpack(await requestScoped(bridge,scope,`plugin.${PLUGIN}.catalog.set`,{stacks,previous,limits,prior_limits},current),scope)
     },
     async save(scope, enabledIds, models, retainedIds = []) {
       check(scope)
@@ -642,6 +642,10 @@ const tierNames={economy:'Эконом',standard:'Средний',pro:'Топ'}
 function StackEditor({snapshot,disabled,onSave}) {
   const [tier,setTier]=useState('economy')
   const [groups,setGroups]=useState(snapshot.stacks)
+  const defaults=snapshot.limits||{economy:.03,standard:.10,pro:.50}
+  const [limits,setLimits]=useState(defaults)
+  const prices=Object.fromEntries(Object.entries(limits).map(([k,v])=>[k,Number(String(v).trim().replace(',','.'))]))
+  const validPrices=Object.values(limits).every(v=>/^(?:\d+(?:[.,]\d+)?|[.,]\d+)$/.test(String(v).trim()))&&Object.values(prices).every(v=>Number.isFinite(v)&&v>=.001&&v<=10)
   const choices=snapshot.choices
   const byId=new Map(choices.map(c=>[c.id,c]))
   const ids=groups[tier]
@@ -652,6 +656,12 @@ function StackEditor({snapshot,disabled,onSave}) {
     h('div',{style:studioRow},...Object.entries(tierNames).map(([id,label])=>
       h(Button,{key:id,type:'button',size:'sm',variant:tier===id?'primary':'outline',disabled,
         'aria-pressed':tier===id,onClick:()=>setTier(id)},label+' · '+groups[id].length))),
+    h('label',{style:studioStack},'Порог за запрос, USD · '+tierNames[tier],
+      h('input',{key:tier,type:'text',inputMode:'decimal',disabled,value:limits[tier],
+        style:{width:'100%',boxSizing:'border-box',padding:8,borderRadius:6,border:'1px solid var(--ui-stroke-secondary)'},
+        onChange:e=>setLimits({...limits,[tier]:e.target.value})})),
+    !validPrices&&h('span',{role:'alert'},'Введите сумму от 0,001 до 10 USD для каждого набора.'),
+    h('small',null,'Общий лимит чата остаётся обязательным. При превышении порога Hermes проверит более дешёвые модели и запросит согласие.'),
     h('small',null,'Первая совместимая модель имеет приоритет. Нужна хотя бы одна модель генерации в каждом наборе.'),
     ...[...ids,...choices.map(c=>c.id).filter(id=>!ids.includes(id))].map(id=>{
       const checked=ids.includes(id),row=byId.get(id)
@@ -661,7 +671,7 @@ function StackEditor({snapshot,disabled,onSave}) {
         checked&&!row?.special&&id!==ids[0]?studioButton('На первое место',()=>update([id,...ids.filter(x=>x!==id)]),disabled):null)
     }),
     !valid&&h('span',{role:'alert'},'Добавьте модель генерации в каждый набор.'),
-    studioButton('Сохранить наборы',()=>onSave(groups),disabled||!valid||JSON.stringify(groups)===JSON.stringify(snapshot.stacks)))
+    studioButton('Сохранить наборы',()=>onSave(groups,prices),disabled||!valid||!validPrices||(JSON.stringify(groups)===JSON.stringify(snapshot.stacks)&&JSON.stringify(prices)===JSON.stringify(defaults))))
 }
 
 function FalPanel() {
@@ -768,7 +778,7 @@ function FalPanel() {
             borderRadius:9,padding:'11px 2px',fontWeight:600,cursor:chosen?'default':'pointer'}},label)
       })))
     controls.push(h('small',{key:'note'},active
-      ? (snapshot.stack?'Hermes подберёт модель по задаче.':'Сохранены прежние параметры. Выберите набор для автоподбора.')
+      ? (snapshot.stack?'Hermes подберёт модель по задаче.'+(snapshot.effective_limit?' Порог $'+snapshot.effective_limit+' за запрос.':''):'Сохранены прежние параметры. Выберите набор для автоподбора.')
       : 'Сейчас используется только генератор чата. Выберите набор, чтобы включить FAL.'))
     if (active) {
       if(scopeReady && expanded) controls.push(h(Studio,{key:JSON.stringify([sessionId,profile,connection,activationEpoch]),scope:loadedScope.current,disabled}))
@@ -844,7 +854,7 @@ function FalSettingsPage() {
     void load()
     return () => { ticket.current += 1; billingTicket.current += 1; loadedScope.current = null }
   }, [profile, connection, gateway, epoch])
-  const save = async (groups=null) => {
+  const save = async (groups=null,limits=null) => {
     const scope = loadedScope.current
     if (lock.current || !snapshot || !catalogApi.current(scope)) return
     const ownTicket = ++ticket.current
@@ -853,7 +863,7 @@ function FalSettingsPage() {
     setError('')
     setMessage('')
     try {
-      const result = groups ? await catalogApi.stacks(scope,groups,snapshot.stacks) : await catalogApi.save(scope, enabledIds, snapshot.models, snapshot.enabled_ids)
+      const result = groups ? await catalogApi.stacks(scope,groups,snapshot.stacks,limits,snapshot.limits) : await catalogApi.save(scope, enabledIds, snapshot.models, snapshot.enabled_ids)
       if (ownTicket !== ticket.current || !catalogApi.current(scope)) return
       setSnapshot(result)
       setEnabledIds([...result.enabled_ids])
@@ -891,7 +901,7 @@ function FalSettingsPage() {
     h('h2', { style: { margin: 0 } }, 'FAL — изображения'),
     h('p', { style: { margin: 0, color: 'var(--ui-text-secondary)' } },
       'Выберите состав наборов для этого профиля. В чате достаточно нажать название набора и описать задачу. Избранное в каталоге хранится отдельно.'),
-    ready && snapshot?.stacks && h(StackEditor,{key:JSON.stringify([profile,connection,epoch,snapshot.stacks]),snapshot,disabled:pending||dirty,onSave:save}),
+    ready && snapshot?.stacks && h(StackEditor,{key:JSON.stringify([profile,connection,epoch,snapshot.stacks,snapshot.limits]),snapshot,disabled:pending||dirty,onSave:save}),
     h('div', { style: { display: 'flex', flexDirection: 'column', gap: 8, padding: 14, border: '1px solid var(--ui-stroke-secondary)', borderRadius: 8 } },
       h('strong', {}, 'Ключ для проверки цен'),
       h('span', { role: 'status', style: { color: 'var(--ui-text-secondary)', fontSize: 12 } }, !snapshot ? 'Проверяем настройку…'

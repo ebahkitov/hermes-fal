@@ -97,6 +97,73 @@ class Photo(unittest.TestCase):
         self.e._submit(prepared,'id',refs,None)
         self.assertIn('qwen-image-layered',self.notices[0])
 
+    def test_exact_two_photo_limit_and_once(self):
+        from unittest.mock import Mock
+        Budget=importlib.import_module(core.__package__+'.cost_policy').Budget
+        self.e.budget=Budget(.2,lambda:True)
+        self.s.update(model='fal-ai/flux-2/klein/9b',max_estimate_usd=.03,resolution=512)
+        refs=['data:image/png;base64,AA==','data:image/png;base64,AQ==']
+        real=core.Client('fixture')
+        row=dict(unit='megapixels',currency='USD',unit_price=.011)
+        def run(token):
+            return self.e.generate('two photos',images=refs,settings=self.s,request_token=token)
+        with patch.object(real,'validate_request'),patch.object(core,'preflight',return_value=dict(ok=True,prices=[row])),patch.object(self.c,'quote',side_effect=real.quote):
+            self.e.consent=Mock(return_value='decline')
+            result=run('deny')
+            self.assertEqual(result['error_type'],'cost_consent_declined',result)
+            self.assertEqual((result['planning_usd'],result['excess_usd']),(.033,.003))
+            notice=self.e.consent.call_args.args[0]
+            self.assertIn('$0.003',notice)
+            self.assertNotIn('следующие',notice)
+            self.assertFalse(self.posts())
+            self.e.consent=Mock(return_value='accept')
+            self.assertTrue(run('yes')['success'])
+            self.assertTrue(run('yes')['success'])
+            self.assertEqual(len(self.posts()),1)
+            self.assertFalse(self.j.consent_status('photo'))
+            self.assertTrue(run('new')['success'])
+            self.assertEqual(self.e.consent.call_count,2)
+            self.e.budget=Budget(.03,lambda:True)
+            self.assertEqual(run('hard')['error_type'],'estimate_exceeds_local_limit')
+            self.assertEqual(len(self.posts()),2)
+            self.assertEqual(self.e.consent.call_count,2)
+            self.assertEqual(self.s['max_estimate_usd'],.03)
+
+    def test_cheaper_and_repeat(self):
+        Budget=importlib.import_module(core.__package__+'.cost_policy').Budget
+        self.s.update(max_estimate_usd=.003,resolution=512)
+        other=dict(self.s,model='fal-ai/flux-2/klein/9b')
+        self.e.budget=Budget(.2,lambda:True,(other,))
+        quote=self.c.quote
+        def pricing(payload,model,max_estimate_usd):
+            self.c.unit_price=.002 if model==other['model'] else .006
+            return quote(payload,model,max_estimate_usd)
+        self.c.quote=pricing
+        for _ in range(2):
+            r=self.e.generate('fox',settings=self.s,request_token='choose')
+            self.assertTrue(r['success'],r)
+        self.assertEqual(self.c.latest_model,other['model'])
+        self.assertEqual(len(self.notices),1)
+        self.assertIn('более дешёвая',self.notices[0])
+        self.assertFalse(self.j.consent_status('photo'))
+        self.assertEqual(len(self.posts()),1)
+        self.assertTrue(self.go()['success'])
+        self.assertEqual(self.c.latest_model,other['model'])
+        self.assertEqual(len(self.posts()),3)
+
+    def test_one_time_price_or_settings_change(self):
+        Budget=importlib.import_module(core.__package__+'.cost_policy').Budget
+        self.s.update(max_estimate_usd=.003,resolution=512)
+        self.e.budget=Budget(.2,lambda:True)
+        self.c.price_changed=True
+        r=self.e.generate('fox',settings=self.s,request_token='one')
+        self.assertEqual(r['error_type'],'price_changed_request_new_confirmation')
+        self.c.price_changed=False
+        self.e.budget=Budget(.2,iter([True,False]).__next__)
+        r=self.e.generate('owl',settings=self.s,request_token='two')
+        self.assertFalse(r['success'])
+        self.assertFalse(self.posts())
+
     def test_tiers(self):
         rows=catalog.model_catalog()
         ids=[i for group in catalog.PHOTO_SETS.values() for i in group]

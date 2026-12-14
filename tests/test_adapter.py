@@ -120,6 +120,46 @@ class AdapterTests(unittest.TestCase):
     def generation(self, args):
         return json.loads(self.ctx.tools['fal_safe_generate']['handler'](args))
 
+    def test_stack_edit_preflight_no_external_calls(self):
+        sid='chat-authoritative'
+        self.ctx.config['generation_max_estimate_usd']=.2
+        self.ctx.rpcs['settings.set'](dict(scope='chat',stack='economy'),session_id=sid)
+        core=sys.modules[self.adapter.__name__+'.core']
+        self.native_consent.return_value='decline'
+        refs=['data:image/png;base64,AA==','data:image/png;base64,AQ==']
+        tariff=dict(currency='USD',unit='megapixels',unit_price=.011)
+        with patch.object(self.adapter,'prepare_references',return_value=(refs,None)), patch.object(
+                core.Client,'validate_request'),patch.object(core,'preflight',return_value=dict(ok=True,prices=[tariff])):
+            result=self.generation(dict(prompt='natural light',reference_images=['one','two']))
+        self.assertEqual(result['error_type'],'cost_consent_declined',result)
+        self.assertFalse(result['inference_submitted'])
+        self.assertEqual(result['excess_usd'],.003)
+        self.native_consent.assert_called_once()
+        message=self.native_consent.call_args.args[0]
+        self.assertIn('klein/9b/edit',message)
+        self.assertIn('$0.033',message)
+        self.assertIn('$0.003',message)
+        self.assertNotIn('base64',message)
+        self.assertIsNone(self.native_consent.call_args.kwargs['remember_key'])
+
+    def test_edit_stack_limits_and_stale_save(self):
+        rpc=self.ctx.rpcs
+        snap=rpc['catalog.get']({})
+        original=snap['limits']
+        self.assertEqual(original,dict(economy=.03,standard=.1,pro=.5))
+        values=dict(stacks=snap['stacks'],previous=snap['stacks'],prior_limits=original)
+        for v in (False,0,None,11,float('nan'),'0.03'):
+            with self.assertRaises(ValueError):
+                rpc['catalog.set'](dict(values,limits=dict(original,economy=v)))
+        rpc['catalog.set'](dict(values,limits=dict(original,economy=.04)))
+        self.assertEqual(rpc['catalog.get']({})['limits']['economy'],.04)
+        with self.assertRaises(ValueError):
+            rpc['catalog.set'](dict(values,limits=original))
+        sid='chat-authoritative'
+        self.ctx.config.update(generation_max_estimate_usd=.035)
+        state=rpc['settings.set'](dict(scope='chat',stack='economy'),session_id=sid)
+        self.assertEqual(state['effective_limit'],.035)
+
     def test_profile_stacks_and_character(self):
         sid='chat-authoritative'
         rpc=self.ctx.rpcs

@@ -26,7 +26,7 @@ def run_batch(engine, items, settings, token, active, requested_resolution=None,
             if 'error_type' in p:
                 return dict(p, index=i+1, inference_submitted=False)
             payload = dict(p['payload'], sync_mode=False)
-            quote = engine.client.quote(payload, model=p['model'], max_estimate_usd=settings['max_estimate_usd'])
+            quote = engine.client.quote(payload, model=p['model'], max_estimate_usd=10 if engine.budget else settings['max_estimate_usd'])
             cost = Decimal(str(quote.get('planning_usd', quote['estimated_usd'])))
             if not cost.is_finite() or cost <= 0 or quote['currency'] != 'USD':
                 return failure('batch_price_unavailable', inference_submitted=False)
@@ -34,6 +34,26 @@ def run_batch(engine, items, settings, token, active, requested_resolution=None,
             plans.append((p, refs, quote))
     except SafeError as exc:
         return failure(str(exc), inference_submitted=False)
+    warning=''
+    details={}
+    limit=settings['max_estimate_usd']
+    if engine.budget:
+        from .cost_policy import cheaper, cost, breakdown, explanation
+        peak=max((q for _,_,q in plans),key=cost)
+        if cost(peak)>Decimal(str(limit)):
+            details=breakdown(peak,limit)
+            warning='Максимум за один запрос. '+explanation(peak,limit)
+            try:
+                replacement=cheaper(engine,plans)
+            except SafeError as exc:
+                return failure(str(exc),inference_submitted=False)
+            if replacement:
+                plans=replacement
+                total=sum(cost(q) for _,_,q in plans)
+                warning+='Предлагается более дешёвая модель для всей серии. '
+            elif cost(peak)>Decimal(str(engine.budget.ceiling)):
+                return failure('estimate_exceeds_local_limit',inference_submitted=False,
+                               ceiling_usd=engine.budget.ceiling,**breakdown(peak,limit))
     cap = options(engine.journal, engine.session)['cap']
     if cap is not None:
         with engine.journal.connect() as db:
@@ -47,12 +67,14 @@ def run_batch(engine, items, settings, token, active, requested_resolution=None,
     notice = (f"Разрешить одну серию из {len(plans)} операций? Резерв {total} USD. "
               f"{settings['quality']} · {settings['output_format']} · по 1 результату · фильтр включён. "
               "Это оценка. Остановка при первой ошибке. Автоповтора нет.\n" + '\n'.join(summary))
+    if warning:
+        notice=warning+'Только для этой серии, лимиты не изменятся.\n'+notice
     if native:
         notice += '\n' + json.dumps(native,ensure_ascii=False)
     if len(notice) > 12000:
         return failure('batch_confirmation_too_long', inference_submitted=False)
     if not active() or engine.consent(notice) != 'accept':
-        return failure('cost_consent_declined', inference_submitted=False)
+        return failure('cost_consent_declined', inference_submitted=False,batch_total_usd=float(total),**details)
     results = []
     for index, (p, refs, quote) in enumerate(plans):
         if not active() or engine.journal.consent_state(engine.session) != revision:
