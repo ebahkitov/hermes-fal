@@ -8,7 +8,7 @@ def image_request(text):
     s=text.casefold()[:5000]
     if re.search(r'не (генерируй|создавай|рисуй)|без генерации|напиши промпт|проверь|проанализируй|как (создать|сгенерировать)|do not generate',s):return False
     if re.search(r'(?m)^\s*карточка товара\s*[:—-]\s*(?:заголовок|подзаголовок|стиль|фон|дизайн|референс)',s):return True
-    return bool(re.search(r'нарисуй|сгенерируй.{0,90}(карт|изобр|фото|макет|облож|баннер|постер|иллюстрац|логотип)|(?:сделай|создай|подготовь|оформи).{0,70}(фотосес|карточк.{0,35}(товар|озон|ozon)|картинк|изображени|фото|обложк|постер|баннер|иллюстрац|логотип)|(?:generate|create|draw|render).{0,60}(image|photo|picture|poster|illustration|product card)',s,re.S))
+    return bool(re.search(r'нарисуй|проиллюстрируй|(?:сказк|журнал|книг).{0,70}иллюстрац|сгенерируй.{0,90}(карт|изобр|фото|макет|облож|баннер|постер|иллюстрац|логотип)|(?:сделай|создай|подготовь|оформи).{0,70}(фотосес|карточк.{0,35}(товар|озон|ozon)|картинк|изображени|фото|обложк|постер|баннер|иллюстрац|логотип)|(?:generate|create|draw|render).{0,60}(image|photo|picture|poster|illustration|product card)',s,re.S))
 
 def source(directory,session,value=None):
     sid=canonical_session(session)
@@ -26,7 +26,7 @@ def guide(mode):
     if mode=='video':
         return {'context':'For this explicit short video request use fal_safe_generate with media=video and prompt only. Wan 580p 16:9, 81 frames. Clarify incompatible requests. No retries. Return the video URL.'}
     tool='chat_image_generate' if mode=='chat' else 'fal_safe_generate'
-    return {'context':f'Image creation request. Use only {tool} for the image. If deferred, use tool_search and tool_describe for {tool}, then tool_call with exactly one calls entry named {tool}. Include all typography verbatim in the image prompt. Pass user-supplied reference attachments when applicable. Never use Python, SVG, HTML, shell, delegation or another model to create or typeset this image. If unavailable, explain and stop. No automatic retries.'}
+    return {'context':f'For illustrated publications, stories, articles or picture books, use FAL when selected, write title and narrative copy per image in pages and deliver one composed PDF by default. Keep prose separate from artwork prompts. For existing jobs use fal_safe_photo without regeneration. Image creation request. Use only {tool} for the image. If deferred, use tool_search and tool_describe for {tool}, then tool_call with exactly one calls entry named {tool}. For standalone artwork only, include requested typography verbatim in the image prompt. Pass user-supplied reference attachments when applicable. Never use Python, SVG, HTML, shell, delegation or another model to create or typeset this image. If unavailable, explain and stop. No automatic retries.'}
 
 def choose(lookup,providers,count=0,preferred=None):
     """Choose before submitting. Never retry through another provider."""

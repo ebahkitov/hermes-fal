@@ -120,6 +120,20 @@ class AdapterTests(unittest.TestCase):
     def generation(self, args):
         return json.loads(self.ctx.tools['fal_safe_generate']['handler'](args))
 
+    def test_batch_uses_separate_resolved_attachments(self):
+        self.adapter.source(self.adapter.data_directory(),'chat-authoritative','fal')
+        import importlib
+        batch = importlib.import_module(self.adapter.__name__+'.batch')
+        with patch.object(self.adapter, 'prepare_references', side_effect=[(['first'],None),(['second'],None)]) as load, patch.object(batch,'run_batch',return_value={'success':True}) as submit:
+            result = self.generation({'prompt':'blue sky','batch_images':['a','b']})
+            self.assertTrue(result['success'])
+            self.assertEqual([x.args[0] for x in load.call_args_list], [['a'],['b']])
+            self.assertEqual(submit.call_args.args[1], [('blue sky','first'),('blue sky','second')])
+            self.assertEqual(submit.call_args.args[3],'native-tool-call-id')
+            self.assertTrue(submit.call_args.args[4]())
+            self.assertEqual(self.generation({'prompt':'mixed','batch_images':['a','b'],'mask_image':'m'})['error_type'],'ambiguous_batch')
+            self.assertEqual(submit.call_count,1)
+
     def test_video_routes_only_on_request(self):
         before = self.ctx.hooks['pre_llm_call']
         with patch.object(self.adapter, 'chat_identity', return_value='clip'):
@@ -148,7 +162,11 @@ class AdapterTests(unittest.TestCase):
         self.assertEqual(guard(tool_name='fal_safe_generate', session_id='chat-a', turn_id='1')['action'], 'block')
 
     def test_native_registration_and_bounded_request_schema(self):
-        self.assertEqual(set(self.ctx.tools), {'fal_safe_generate', 'fal_safe_status','chat_image_generate'})
+        info=json.loads(self.ctx.tools['fal_safe_photo']['handler']({'operation':'capabilities'}))
+        self.assertIn('layers',info['specialists'])
+        self.assertIn('pages',info['workflow']['publication'])
+        self.assertGreater(info['outputs_per_request'],0)
+        self.assertEqual(set(self.ctx.tools), {'fal_safe_generate', 'fal_safe_status','fal_safe_photo','chat_image_generate'})
         self.assertEqual(set(self.ctx.hooks), {'pre_llm_call','pre_tool_call'})
         self.assertEqual(set(self.ctx.middleware), {'llm_request'})
         self.assertEqual(set(self.ctx.rpcs), {
@@ -164,7 +182,7 @@ class AdapterTests(unittest.TestCase):
         self.assertEqual(entry['toolset'], 'fal_safe')
         self.assertEqual(entry['requires_env'], ['FAL_KEY'])
         schema = entry['schema']['parameters']
-        self.assertEqual(set(schema['properties']), {'prompt', 'requested_resolution','reference_images','mask_image','media'})
+        self.assertEqual(set(schema['properties']), {'prompt', 'requested_resolution','reference_images','mask_image','media','batch_images','series_prompts','pdf','markup_image','native','pages','operation'})
         self.assertEqual(schema['required'], ['prompt'])
         self.assertIs(schema['additionalProperties'], False)
         self.assertEqual(schema['properties']['prompt']['maxLength'], 4000)

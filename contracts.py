@@ -112,14 +112,26 @@ def load_live_contract(endpoint):
     # Endpoint allowlisting happens before network; no credential is sent here.
     from .catalog import MODEL_CATALOG
     allowed={value for row in MODEL_CATALOG for value in (row['id'],row.get('edit_endpoint')) if value}
-    if endpoint != VIDEO and endpoint not in allowed:
+    from .specialists import SPECIAL, contract as special_contract
+    if endpoint != VIDEO and endpoint not in allowed and endpoint not in SPECIAL.values():
         raise ValueError('unsupported_contract_endpoint')
     url='https://fal.ai/api/openapi/queue/openapi.json?'+urllib.parse.urlencode({'endpoint_id':endpoint})
     with urllib.request.build_opener(NoRedirect()).open(url,timeout=30) as reply:
         data=reply.read(2*1024*1024+1)
     if len(data)>2*1024*1024:
         raise ValueError('contract_too_large')
-    return validate_contract(endpoint,json.loads(data))
+    schema=json.loads(data)
+    if endpoint in SPECIAL.values():
+        return special_contract(endpoint,schema)
+    contract=validate_contract(endpoint,schema)
+    from .native_photo import FIELDS, normalize_property
+    inputs=next(v['properties'] for k,v in schema['components']['schemas'].items() if k.endswith('Input'))
+    for k in FIELDS.get(endpoint,{}):
+        if k in inputs:
+            contract['properties'][k]=normalize_property(inputs[k])
+    if 'markup_image_url' in inputs and endpoint in ('openai/gpt-image-2.6/sunburst/edit','openai/gpt-image-2.6/flare/edit'):
+        contract['properties']['markup_image_url']=normalize_property(inputs['markup_image_url'])
+    return contract
 
 
 def validate_request_values(payload, contract):

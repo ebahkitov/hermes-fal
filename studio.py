@@ -75,6 +75,14 @@ def compare(directory, key, ids):
 
 def run(journal, sid, params, key):
     action = params.get('action', 'list')
+    if action=='pdf':
+        from .illustrations import export
+        return dict(session_id=sid,**export(journal,sid,params.get('jobs'),pages=params.get('pages')))
+    if action in ('controls','save_controls'):
+        from .native_photo import FIELDS, preferences
+        endpoint=params.get('endpoint')
+        values=params['values'] if action=='save_controls' else None
+        return dict(session_id=sid,fields=FIELDS[endpoint],values=preferences(journal,sid,endpoint,values))
     if action == 'compare':
         ids = params.get('ids')
         if not isinstance(ids, list) or len(ids) > 64:
@@ -109,7 +117,7 @@ def run(journal, sid, params, key):
             result = rec['result']
             urls = [result['video']] if result.get('video') else [img.get('url') for img in result.get('images', [])]
             items.append(dict(job=job, star=job in stars, model=rec['model'], prompt=rec.get('prompt'),
-                              video=bool(result.get('video')), urls=[u for u in urls if media_url(u)],
+                              seed=result.get('seed'), format=rec.get('settings',{}).get('output_format'), video=bool(result.get('video')), urls=[u for u in urls if media_url(u)],
                               settings=None if result.get('video') else rec.get('settings')))
         items.sort(key=lambda i: not i['star'])
         offset = params.get('offset', 0)

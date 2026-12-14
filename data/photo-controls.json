@@ -1,0 +1,1138 @@
+{
+  "bytedance/seedream/v5/pro/edit": {
+    "background": {
+      "enum": [
+        "opaque",
+        "transparent"
+      ],
+      "type": "string"
+    },
+    "enhance_prompt_mode": {
+      "enum": [
+        "standard",
+        "fast"
+      ],
+      "type": "string"
+    },
+    "watermark": {
+      "type": "boolean"
+    }
+  },
+  "bytedance/seedream/v5/pro/text-to-image": {
+    "enhance_prompt_mode": {
+      "enum": [
+        "standard",
+        "fast"
+      ],
+      "type": "string"
+    },
+    "watermark": {
+      "type": "boolean"
+    }
+  },
+  "fal-ai/flux-2": {
+    "acceleration": {
+      "enum": [
+        "none",
+        "regular",
+        "high"
+      ],
+      "type": "string"
+    },
+    "enable_prompt_expansion": {
+      "type": "boolean"
+    },
+    "guidance_scale": {
+      "maximum": 20,
+      "minimum": 0,
+      "type": "number"
+    },
+    "num_inference_steps": {
+      "maximum": 50,
+      "minimum": 4,
+      "type": "integer"
+    },
+    "seed": {
+      "type": "integer"
+    }
+  },
+  "fal-ai/flux-2-max": {
+    "image_size": {
+      "enum": [
+        "square_hd",
+        "square",
+        "portrait_4_3",
+        "portrait_16_9",
+        "landscape_4_3",
+        "landscape_16_9"
+      ],
+      "type": "string"
+    },
+    "output_format": {
+      "enum": [
+        "jpeg",
+        "png",
+        "webp"
+      ],
+      "type": "string"
+    },
+    "seed": {
+      "type": "integer"
+    }
+  },
+  "fal-ai/flux-2-max/edit": {
+    "image_size": {
+      "enum": [
+        "auto",
+        "square_hd",
+        "square",
+        "portrait_4_3",
+        "portrait_16_9",
+        "landscape_4_3",
+        "landscape_16_9"
+      ],
+      "type": "string"
+    },
+    "output_format": {
+      "enum": [
+        "jpeg",
+        "png",
+        "webp"
+      ],
+      "type": "string"
+    },
+    "seed": {
+      "type": "integer"
+    }
+  },
+  "fal-ai/flux-2-pro": {
+    "image_size": {
+      "enum": [
+        "square_hd",
+        "square",
+        "portrait_4_3",
+        "portrait_16_9",
+        "landscape_4_3",
+        "landscape_16_9"
+      ],
+      "type": "string"
+    },
+    "output_format": {
+      "enum": [
+        "jpeg",
+        "png"
+      ],
+      "type": "string"
+    },
+    "seed": {
+      "type": "integer"
+    }
+  },
+  "fal-ai/flux-2-pro/edit": {
+    "image_size": {
+      "enum": [
+        "auto",
+        "square_hd",
+        "square",
+        "portrait_4_3",
+        "portrait_16_9",
+        "landscape_4_3",
+        "landscape_16_9"
+      ],
+      "type": "string"
+    },
+    "output_format": {
+      "enum": [
+        "jpeg",
+        "png"
+      ],
+      "type": "string"
+    },
+    "seed": {
+      "type": "integer"
+    }
+  },
+  "fal-ai/flux-2/klein/9b": {
+    "num_inference_steps": {
+      "maximum": 8,
+      "minimum": 4,
+      "type": "integer"
+    },
+    "seed": {
+      "type": "integer"
+    }
+  },
+  "fal-ai/flux-2/klein/9b/base": {
+    "acceleration": {
+      "enum": [
+        "none",
+        "regular",
+        "high"
+      ],
+      "type": "string"
+    },
+    "guidance_scale": {
+      "maximum": 20,
+      "minimum": 0,
+      "type": "number"
+    },
+    "negative_prompt": {
+      "type": "string"
+    },
+    "num_inference_steps": {
+      "maximum": 50,
+      "minimum": 4,
+      "type": "integer"
+    },
+    "seed": {
+      "type": "integer"
+    }
+  },
+  "fal-ai/flux-2/klein/9b/edit": {
+    "num_inference_steps": {
+      "maximum": 8,
+      "minimum": 4,
+      "type": "integer"
+    },
+    "seed": {
+      "type": "integer"
+    }
+  },
+  "fal-ai/flux/dev": {
+    "acceleration": {
+      "enum": [
+        "none",
+        "regular",
+        "high"
+      ],
+      "type": "string"
+    },
+    "guidance_scale": {
+      "maximum": 20,
+      "minimum": 1,
+      "type": "number"
+    },
+    "num_inference_steps": {
+      "maximum": 50,
+      "minimum": 1,
+      "type": "integer"
+    },
+    "seed": {
+      "type": "integer"
+    }
+  },
+  "fal-ai/flux/krea": {
+    "acceleration": {
+      "enum": [
+        "none",
+        "regular",
+        "high"
+      ],
+      "type": "string"
+    },
+    "guidance_scale": {
+      "maximum": 20,
+      "minimum": 1,
+      "type": "number"
+    },
+    "num_inference_steps": {
+      "maximum": 50,
+      "minimum": 1,
+      "type": "integer"
+    },
+    "seed": {
+      "type": "integer"
+    }
+  },
+  "fal-ai/flux/schnell": {
+    "acceleration": {
+      "enum": [
+        "none",
+        "regular",
+        "high"
+      ],
+      "type": "string"
+    },
+    "guidance_scale": {
+      "maximum": 20,
+      "minimum": 1,
+      "type": "number"
+    },
+    "num_inference_steps": {
+      "maximum": 12,
+      "minimum": 1,
+      "type": "integer"
+    },
+    "seed": {
+      "type": "integer"
+    }
+  },
+  "fal-ai/ideogram/v3": {
+    "enable_prompt_expansion": {
+      "type": "boolean"
+    },
+    "image_size": {
+      "enum": [
+        "square_hd",
+        "square",
+        "portrait_4_3",
+        "portrait_16_9",
+        "landscape_4_3",
+        "landscape_16_9"
+      ],
+      "type": "string"
+    },
+    "negative_prompt": {
+      "type": "string"
+    },
+    "num_images": {
+      "maximum": 8,
+      "minimum": 1,
+      "type": "integer"
+    },
+    "rendering_speed": {
+      "enum": [
+        "TURBO",
+        "BALANCED",
+        "QUALITY"
+      ],
+      "type": "string"
+    },
+    "seed": {
+      "type": "integer"
+    },
+    "style": {
+      "enum": [
+        "AUTO",
+        "GENERAL",
+        "REALISTIC",
+        "DESIGN"
+      ],
+      "type": "string"
+    },
+    "style_preset": {
+      "enum": [
+        "80S_ILLUSTRATION",
+        "90S_NOSTALGIA",
+        "ABSTRACT_ORGANIC",
+        "ANALOG_NOSTALGIA",
+        "ART_BRUT",
+        "ART_DECO",
+        "ART_POSTER",
+        "AURA",
+        "AVANT_GARDE",
+        "BAUHAUS",
+        "BLUEPRINT",
+        "BLURRY_MOTION",
+        "BRIGHT_ART",
+        "C4D_CARTOON",
+        "CHILDRENS_BOOK",
+        "COLLAGE",
+        "COLORING_BOOK_I",
+        "COLORING_BOOK_II",
+        "CUBISM",
+        "DARK_AURA",
+        "DOODLE",
+        "DOUBLE_EXPOSURE",
+        "DRAMATIC_CINEMA",
+        "EDITORIAL",
+        "EMOTIONAL_MINIMAL",
+        "ETHEREAL_PARTY",
+        "EXPIRED_FILM",
+        "FLAT_ART",
+        "FLAT_VECTOR",
+        "FOREST_REVERIE",
+        "GEO_MINIMALIST",
+        "GLASS_PRISM",
+        "GOLDEN_HOUR",
+        "GRAFFITI_I",
+        "GRAFFITI_II",
+        "HALFTONE_PRINT",
+        "HIGH_CONTRAST",
+        "HIPPIE_ERA",
+        "ICONIC",
+        "JAPANDI_FUSION",
+        "JAZZY",
+        "LONG_EXPOSURE",
+        "MAGAZINE_EDITORIAL",
+        "MINIMAL_ILLUSTRATION",
+        "MIXED_MEDIA",
+        "MONOCHROME",
+        "NIGHTLIFE",
+        "OIL_PAINTING",
+        "OLD_CARTOONS",
+        "PAINT_GESTURE",
+        "POP_ART",
+        "RETRO_ETCHING",
+        "RIVIERA_POP",
+        "SPOTLIGHT_80S",
+        "STYLIZED_RED",
+        "SURREAL_COLLAGE",
+        "TRAVEL_POSTER",
+        "VINTAGE_GEO",
+        "VINTAGE_POSTER",
+        "WATERCOLOR",
+        "WEIRD",
+        "WOODBLOCK_PRINT"
+      ],
+      "type": "string"
+    }
+  },
+  "fal-ai/nano-banana-2": {
+    "enable_image_search": {
+      "type": "boolean"
+    },
+    "enable_web_search": {
+      "type": "boolean"
+    },
+    "max_output_tokens": {
+      "maximum": 32768,
+      "minimum": 1,
+      "type": "integer"
+    },
+    "seed": {
+      "type": "integer"
+    },
+    "system_prompt": {
+      "maxLength": 50000,
+      "type": "string"
+    },
+    "temperature": {
+      "maximum": 2,
+      "minimum": 0,
+      "type": "number"
+    },
+    "thinking_level": {
+      "enum": [
+        "minimal",
+        "high"
+      ],
+      "type": "string"
+    },
+    "top_p": {
+      "maximum": 1,
+      "minimum": 0,
+      "type": "number"
+    }
+  },
+  "fal-ai/nano-banana-2/edit": {
+    "enable_image_search": {
+      "type": "boolean"
+    },
+    "enable_web_search": {
+      "type": "boolean"
+    },
+    "max_output_tokens": {
+      "maximum": 32768,
+      "minimum": 1,
+      "type": "integer"
+    },
+    "seed": {
+      "type": "integer"
+    },
+    "system_prompt": {
+      "maxLength": 50000,
+      "type": "string"
+    },
+    "temperature": {
+      "maximum": 2,
+      "minimum": 0,
+      "type": "number"
+    },
+    "thinking_level": {
+      "enum": [
+        "minimal",
+        "high"
+      ],
+      "type": "string"
+    },
+    "top_p": {
+      "maximum": 1,
+      "minimum": 0,
+      "type": "number"
+    }
+  },
+  "fal-ai/nano-banana-pro": {
+    "enable_web_search": {
+      "type": "boolean"
+    },
+    "max_output_tokens": {
+      "maximum": 32768,
+      "minimum": 1,
+      "type": "integer"
+    },
+    "seed": {
+      "type": "integer"
+    },
+    "system_prompt": {
+      "maxLength": 50000,
+      "type": "string"
+    },
+    "temperature": {
+      "maximum": 2,
+      "minimum": 0,
+      "type": "number"
+    },
+    "thinking_level": {
+      "type": "string"
+    },
+    "top_p": {
+      "maximum": 1,
+      "minimum": 0,
+      "type": "number"
+    }
+  },
+  "fal-ai/nano-banana-pro/edit": {
+    "enable_web_search": {
+      "type": "boolean"
+    },
+    "max_output_tokens": {
+      "maximum": 32768,
+      "minimum": 1,
+      "type": "integer"
+    },
+    "seed": {
+      "type": "integer"
+    },
+    "system_prompt": {
+      "maxLength": 50000,
+      "type": "string"
+    },
+    "temperature": {
+      "maximum": 2,
+      "minimum": 0,
+      "type": "number"
+    },
+    "thinking_level": {
+      "type": "string"
+    },
+    "top_p": {
+      "maximum": 1,
+      "minimum": 0,
+      "type": "number"
+    }
+  },
+  "fal-ai/qwen-image": {
+    "acceleration": {
+      "enum": [
+        "none",
+        "regular",
+        "high"
+      ],
+      "type": "string"
+    },
+    "guidance_scale": {
+      "maximum": 20,
+      "minimum": 0,
+      "type": "number"
+    },
+    "negative_prompt": {
+      "type": "string"
+    },
+    "num_inference_steps": {
+      "maximum": 250,
+      "minimum": 2,
+      "type": "integer"
+    },
+    "seed": {
+      "type": "integer"
+    },
+    "use_turbo": {
+      "type": "boolean"
+    }
+  },
+  "fal-ai/qwen-image-layered": {
+    "acceleration": {
+      "enum": [
+        "none",
+        "regular",
+        "high"
+      ],
+      "type": "string"
+    },
+    "guidance_scale": {
+      "maximum": 20,
+      "minimum": 1,
+      "type": "number"
+    },
+    "negative_prompt": {
+      "type": "string"
+    },
+    "num_inference_steps": {
+      "maximum": 50,
+      "minimum": 1,
+      "type": "integer"
+    },
+    "num_layers": {
+      "maximum": 10,
+      "minimum": 1,
+      "type": "integer"
+    },
+    "output_format": {
+      "enum": [
+        "png",
+        "webp"
+      ],
+      "type": "string"
+    },
+    "seed": {
+      "type": "integer"
+    }
+  },
+  "fal-ai/recraft/v3/text-to-image": {
+    "image_size": {
+      "enum": [
+        "square_hd",
+        "square",
+        "portrait_4_3",
+        "portrait_16_9",
+        "landscape_4_3",
+        "landscape_16_9"
+      ],
+      "type": "string"
+    },
+    "style": {
+      "enum": [
+        "any",
+        "realistic_image",
+        "digital_illustration",
+        "vector_illustration",
+        "realistic_image/b_and_w",
+        "realistic_image/hard_flash",
+        "realistic_image/hdr",
+        "realistic_image/natural_light",
+        "realistic_image/studio_portrait",
+        "realistic_image/enterprise",
+        "realistic_image/motion_blur",
+        "realistic_image/evening_light",
+        "realistic_image/faded_nostalgia",
+        "realistic_image/forest_life",
+        "realistic_image/mystic_naturalism",
+        "realistic_image/natural_tones",
+        "realistic_image/organic_calm",
+        "realistic_image/real_life_glow",
+        "realistic_image/retro_realism",
+        "realistic_image/retro_snapshot",
+        "realistic_image/urban_drama",
+        "realistic_image/village_realism",
+        "realistic_image/warm_folk",
+        "digital_illustration/pixel_art",
+        "digital_illustration/hand_drawn",
+        "digital_illustration/grain",
+        "digital_illustration/infantile_sketch",
+        "digital_illustration/2d_art_poster",
+        "digital_illustration/handmade_3d",
+        "digital_illustration/hand_drawn_outline",
+        "digital_illustration/engraving_color",
+        "digital_illustration/2d_art_poster_2",
+        "digital_illustration/antiquarian",
+        "digital_illustration/bold_fantasy",
+        "digital_illustration/child_book",
+        "digital_illustration/child_books",
+        "digital_illustration/cover",
+        "digital_illustration/crosshatch",
+        "digital_illustration/digital_engraving",
+        "digital_illustration/expressionism",
+        "digital_illustration/freehand_details",
+        "digital_illustration/grain_20",
+        "digital_illustration/graphic_intensity",
+        "digital_illustration/hard_comics",
+        "digital_illustration/long_shadow",
+        "digital_illustration/modern_folk",
+        "digital_illustration/multicolor",
+        "digital_illustration/neon_calm",
+        "digital_illustration/noir",
+        "digital_illustration/nostalgic_pastel",
+        "digital_illustration/outline_details",
+        "digital_illustration/pastel_gradient",
+        "digital_illustration/pastel_sketch",
+        "digital_illustration/pop_art",
+        "digital_illustration/pop_renaissance",
+        "digital_illustration/street_art",
+        "digital_illustration/tablet_sketch",
+        "digital_illustration/urban_glow",
+        "digital_illustration/urban_sketching",
+        "digital_illustration/vanilla_dreams",
+        "digital_illustration/young_adult_book",
+        "digital_illustration/young_adult_book_2",
+        "vector_illustration/bold_stroke",
+        "vector_illustration/chemistry",
+        "vector_illustration/colored_stencil",
+        "vector_illustration/contour_pop_art",
+        "vector_illustration/cosmics",
+        "vector_illustration/cutout",
+        "vector_illustration/depressive",
+        "vector_illustration/editorial",
+        "vector_illustration/emotional_flat",
+        "vector_illustration/infographical",
+        "vector_illustration/marker_outline",
+        "vector_illustration/mosaic",
+        "vector_illustration/naivector",
+        "vector_illustration/roundish_flat",
+        "vector_illustration/segmented_colors",
+        "vector_illustration/sharp_contrast",
+        "vector_illustration/thin",
+        "vector_illustration/vector_photo",
+        "vector_illustration/vivid_shapes",
+        "vector_illustration/engraving",
+        "vector_illustration/line_art",
+        "vector_illustration/line_circuit",
+        "vector_illustration/linocut"
+      ],
+      "type": "string"
+    }
+  },
+  "fal-ai/topaz/upscale/image": {
+    "autoprompt": {
+      "type": "boolean"
+    },
+    "creativity": {
+      "maximum": 6,
+      "minimum": 1,
+      "type": "integer"
+    },
+    "crop_to_fill": {
+      "type": "boolean"
+    },
+    "denoise": {
+      "maximum": 1,
+      "minimum": 0,
+      "type": "number"
+    },
+    "detail": {
+      "maximum": 1,
+      "minimum": 0,
+      "type": "number"
+    },
+    "enhancement_strength": {
+      "enum": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "type": "string"
+    },
+    "face_enhancement": {
+      "type": "boolean"
+    },
+    "face_enhancement_creativity": {
+      "maximum": 1,
+      "minimum": 0,
+      "type": "number"
+    },
+    "face_enhancement_strength": {
+      "maximum": 1,
+      "minimum": 0,
+      "type": "number"
+    },
+    "fix_compression": {
+      "maximum": 1,
+      "minimum": 0,
+      "type": "number"
+    },
+    "model": {
+      "enum": [
+        "Standard V2",
+        "High Fidelity V2",
+        "Low Resolution V2",
+        "CGI",
+        "Text Refine",
+        "Wonder 3",
+        "Wonder",
+        "Standard MAX",
+        "Redefine",
+        "Recovery V2",
+        "Recovery"
+      ],
+      "type": "string"
+    },
+    "output_format": {
+      "enum": [
+        "jpeg",
+        "png"
+      ],
+      "type": "string"
+    },
+    "sharpen": {
+      "maximum": 1,
+      "minimum": 0,
+      "type": "number"
+    },
+    "strength": {
+      "maximum": 1,
+      "minimum": 0.01,
+      "type": "number"
+    },
+    "subject_detection": {
+      "enum": [
+        "All",
+        "Foreground",
+        "Background"
+      ],
+      "type": "string"
+    },
+    "texture": {
+      "maximum": 5,
+      "minimum": 1,
+      "type": "integer"
+    },
+    "upscale_factor": {
+      "maximum": 4,
+      "minimum": 1,
+      "type": "number"
+    }
+  },
+  "fal-ai/z-image/turbo": {
+    "acceleration": {
+      "enum": [
+        "none",
+        "regular",
+        "high"
+      ],
+      "type": "string"
+    },
+    "enable_prompt_expansion": {
+      "type": "boolean"
+    },
+    "num_inference_steps": {
+      "maximum": 8,
+      "minimum": 1,
+      "type": "integer"
+    },
+    "seed": {
+      "type": "integer"
+    }
+  },
+  "google/nano-banana-3": {
+    "background": {
+      "enum": [
+        "auto",
+        "transparent",
+        "opaque"
+      ],
+      "type": "string"
+    },
+    "enable_image_search": {
+      "type": "boolean"
+    },
+    "enable_web_search": {
+      "type": "boolean"
+    },
+    "seed": {
+      "type": "integer"
+    },
+    "system_prompt": {
+      "maxLength": 50000,
+      "type": "string"
+    },
+    "thinking_level": {
+      "enum": [
+        "minimal",
+        "medium",
+        "high"
+      ],
+      "type": "string"
+    }
+  },
+  "google/nano-banana-3/edit": {
+    "background": {
+      "enum": [
+        "auto",
+        "transparent",
+        "opaque"
+      ],
+      "type": "string"
+    },
+    "enable_image_search": {
+      "type": "boolean"
+    },
+    "enable_web_search": {
+      "type": "boolean"
+    },
+    "seed": {
+      "type": "integer"
+    },
+    "system_prompt": {
+      "maxLength": 50000,
+      "type": "string"
+    },
+    "thinking_level": {
+      "enum": [
+        "minimal",
+        "medium",
+        "high"
+      ],
+      "type": "string"
+    }
+  },
+  "openai/gpt-image-2": {
+    "background": {
+      "enum": [
+        "auto",
+        "transparent",
+        "opaque"
+      ],
+      "type": "string"
+    },
+    "output_compression": {
+      "maximum": 100,
+      "minimum": 0,
+      "type": "integer"
+    }
+  },
+  "openai/gpt-image-2.5/flare/edit": {
+    "background": {
+      "enum": [
+        "auto",
+        "transparent",
+        "opaque"
+      ],
+      "type": "string"
+    },
+    "output_compression": {
+      "maximum": 100,
+      "minimum": 0,
+      "type": "integer"
+    }
+  },
+  "openai/gpt-image-2.5/flare/text-to-image": {
+    "background": {
+      "enum": [
+        "auto",
+        "transparent",
+        "opaque"
+      ],
+      "type": "string"
+    },
+    "output_compression": {
+      "maximum": 100,
+      "minimum": 0,
+      "type": "integer"
+    }
+  },
+  "openai/gpt-image-2.5/sunburst/edit": {
+    "background": {
+      "enum": [
+        "auto",
+        "transparent",
+        "opaque"
+      ],
+      "type": "string"
+    },
+    "output_compression": {
+      "maximum": 100,
+      "minimum": 0,
+      "type": "integer"
+    }
+  },
+  "openai/gpt-image-2.5/sunburst/text-to-image": {
+    "background": {
+      "enum": [
+        "auto",
+        "transparent",
+        "opaque"
+      ],
+      "type": "string"
+    },
+    "output_compression": {
+      "maximum": 100,
+      "minimum": 0,
+      "type": "integer"
+    }
+  },
+  "openai/gpt-image-2.6/flare/edit": {
+    "background": {
+      "enum": [
+        "auto",
+        "transparent",
+        "opaque"
+      ],
+      "type": "string"
+    },
+    "frame_count": {
+      "maximum": 16,
+      "minimum": 2,
+      "type": "integer"
+    },
+    "frame_duration_ms": {
+      "maximum": 2000,
+      "minimum": 20,
+      "type": "integer"
+    },
+    "output_compression": {
+      "maximum": 100,
+      "minimum": 0,
+      "type": "integer"
+    },
+    "output_format": {
+      "enum": [
+        "gif"
+      ],
+      "type": "string"
+    },
+    "reasoning_effort": {
+      "enum": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "type": "string"
+    }
+  },
+  "openai/gpt-image-2.6/flare/text-to-image": {
+    "background": {
+      "enum": [
+        "auto",
+        "transparent",
+        "opaque"
+      ],
+      "type": "string"
+    },
+    "frame_count": {
+      "maximum": 16,
+      "minimum": 2,
+      "type": "integer"
+    },
+    "frame_duration_ms": {
+      "maximum": 2000,
+      "minimum": 20,
+      "type": "integer"
+    },
+    "output_compression": {
+      "maximum": 100,
+      "minimum": 0,
+      "type": "integer"
+    },
+    "output_format": {
+      "enum": [
+        "gif",
+        "svg"
+      ],
+      "type": "string"
+    },
+    "reasoning_effort": {
+      "enum": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "type": "string"
+    },
+    "svg_model": {
+      "enum": [
+        "gpt-6-astra",
+        "gpt-5.5",
+        "gpt-5.4",
+        "gpt-5.6-terra",
+        "gpt-6-luna",
+        "gpt-6-sol"
+      ],
+      "type": "string"
+    }
+  },
+  "openai/gpt-image-2.6/sunburst/edit": {
+    "background": {
+      "enum": [
+        "auto",
+        "transparent",
+        "opaque"
+      ],
+      "type": "string"
+    },
+    "frame_count": {
+      "maximum": 16,
+      "minimum": 2,
+      "type": "integer"
+    },
+    "frame_duration_ms": {
+      "maximum": 2000,
+      "minimum": 20,
+      "type": "integer"
+    },
+    "output_compression": {
+      "maximum": 100,
+      "minimum": 0,
+      "type": "integer"
+    },
+    "output_format": {
+      "enum": [
+        "gif"
+      ],
+      "type": "string"
+    },
+    "reasoning_effort": {
+      "enum": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "type": "string"
+    }
+  },
+  "openai/gpt-image-2.6/sunburst/text-to-image": {
+    "background": {
+      "enum": [
+        "auto",
+        "transparent",
+        "opaque"
+      ],
+      "type": "string"
+    },
+    "frame_count": {
+      "maximum": 16,
+      "minimum": 2,
+      "type": "integer"
+    },
+    "frame_duration_ms": {
+      "maximum": 2000,
+      "minimum": 20,
+      "type": "integer"
+    },
+    "output_compression": {
+      "maximum": 100,
+      "minimum": 0,
+      "type": "integer"
+    },
+    "output_format": {
+      "enum": [
+        "gif",
+        "svg"
+      ],
+      "type": "string"
+    },
+    "reasoning_effort": {
+      "enum": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "type": "string"
+    },
+    "svg_model": {
+      "enum": [
+        "gpt-6-astra",
+        "gpt-5.5",
+        "gpt-5.4",
+        "gpt-5.6-terra",
+        "gpt-6-luna",
+        "gpt-6-sol"
+      ],
+      "type": "string"
+    }
+  },
+  "openai/gpt-image-2/edit": {
+    "background": {
+      "enum": [
+        "auto",
+        "transparent",
+        "opaque"
+      ],
+      "type": "string"
+    },
+    "output_compression": {
+      "maximum": 100,
+      "minimum": 0,
+      "type": "integer"
+    }
+  }
+}

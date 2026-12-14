@@ -1,6 +1,6 @@
 name: fal-safe
-version: 1.0.0
-description: FAL images and video, per-chat model controls and cost consent with mandatory safety filtering.
+version: 1.1.0
+description: FAL Studio AI image tools, illustration series, batch edits, video and per-chat cost controls.
 author: ebahkitov
 license: MIT
 homepage: https://github.com/ebahkitov/hermes-fal
@@ -14,6 +14,7 @@ provides_hooks:
 provides_tools:
   - fal_safe_generate
   - fal_safe_status
+  - fal_safe_photo
   - chat_image_generate
 config_schema:
   api_key: {type: secret, env: FAL_KEY, label: "API-ключ FAL", description: "Хранится в защищённом окружении этого агента. Не передаётся в чат или Git."}

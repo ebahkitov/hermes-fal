@@ -84,6 +84,19 @@ for row in MODEL_CATALOG:
     if row['family']=='nano3':
         row['size_note'] = 'Тиры по площади, а не по длинной стороне. Например, 8K при 16:9 — 10880 × 6120; точный размер проверяется по результату.'
 MODEL_BY_ID = {row['id']:row for row in MODEL_CATALOG}
+# Curated workflow presets, not claims about provider quality or permanent prices.
+PHOTO_SETS = {
+    'economy': ('fal-ai/flux/schnell', 'fal-ai/z-image/turbo', 'fal-ai/flux-2/klein/9b'),
+    'standard': ('fal-ai/flux-2', 'fal-ai/flux/dev', 'fal-ai/flux/krea', 'fal-ai/qwen-image',
+                 'openai/gpt-image-2.6/flare/text-to-image', 'fal-ai/flux-2/klein/9b/base'),
+    'pro': ('google/nano-banana-3', 'openai/gpt-image-2.6/sunburst/text-to-image',
+            'bytedance/seedream/v5/pro/text-to-image', 'fal-ai/nano-banana-pro')
+}
+PHOTO_CAPS = {'economy': .03, 'standard': .10, 'pro': .50}
+for tier, ids in PHOTO_SETS.items():
+    for model_id in ids:
+        MODEL_BY_ID[model_id].update(photo_set=tier, suggested_cap=PHOTO_CAPS[tier])
+
 DEFAULT_SETTINGS = dict(model='google/nano-banana-3',quality='fast',resolution='auto',aspect_ratio='square',
                         num_images=1,output_format='png',max_estimate_usd=0.20)
 

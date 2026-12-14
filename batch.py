@@ -1,0 +1,65 @@
+"""One foreground batch, one explicit quote, no implicit retries or saved batch grants."""
+from decimal import Decimal
+import hashlib
+import json
+
+from .core import SafeError, failure
+from .studio import options, totals
+
+
+def run_batch(engine, items, settings, token, active, requested_resolution=None, native=None):
+    if (not isinstance(token, str) or not token.strip() or len(token) > 512
+            or not isinstance(items, list) or not 2 <= len(items) <= 12
+            or settings.get('num_images') != 1):
+        return failure('batch_requires_token_and_2_to_12_single_outputs', inference_submitted=False)
+    if not active():
+        return failure('interactive_chat_required', inference_submitted=False)
+    if not engine.session or engine.session == 'default':
+        return failure('session_identity_required', inference_submitted=False)
+    revision = engine.journal.consent_state(engine.session)
+    plans = []
+    total = Decimal(0)
+    try:
+        for i, (prompt, image) in enumerate(items):
+            refs = [image] if image else []
+            p = engine.prepare(prompt, settings=settings, images=refs, requested_resolution=requested_resolution, native=native)
+            if 'error_type' in p:
+                return dict(p, index=i+1, inference_submitted=False)
+            payload = dict(p['payload'], sync_mode=False)
+            quote = engine.client.quote(payload, model=p['model'], max_estimate_usd=settings['max_estimate_usd'])
+            cost = Decimal(str(quote.get('planning_usd', quote['estimated_usd'])))
+            if not cost.is_finite() or cost <= 0 or quote['currency'] != 'USD':
+                return failure('batch_price_unavailable', inference_submitted=False)
+            total += cost
+            plans.append((p, refs, quote))
+    except SafeError as exc:
+        return failure(str(exc), inference_submitted=False)
+    cap = options(engine.journal, engine.session)['cap']
+    if cap is not None:
+        with engine.journal.connect() as db:
+            if totals(db, engine.session)[1] + total > Decimal(str(cap)):
+                return failure('batch_over_monthly_limit', inference_submitted=False)
+    summary = []
+    for i, (p, refs, quote) in enumerate(plans, 1):
+        size = f"{p['width']}×{p['height']}" if p['width'] else str(p['settings']['resolution'])
+        summary.append(f"{i}. {p['model']} · {size} · {len(refs)} фото · {quote['estimated_usd']} USD · "
+                       + json.dumps(p['payload']['prompt'], ensure_ascii=False))
+    notice = (f"Разрешить одну серию из {len(plans)} операций? Резерв {total} USD. "
+              f"{settings['quality']} · {settings['output_format']} · по 1 результату · фильтр включён. "
+              "Это оценка. Остановка при первой ошибке. Автоповтора нет.\n" + '\n'.join(summary))
+    if native:
+        notice += '\n' + json.dumps(native,ensure_ascii=False)
+    if len(notice) > 12000:
+        return failure('batch_confirmation_too_long', inference_submitted=False)
+    if not active() or engine.consent(notice) != 'accept':
+        return failure('cost_consent_declined', inference_submitted=False)
+    results = []
+    for index, (p, refs, quote) in enumerate(plans):
+        if not active() or engine.journal.consent_state(engine.session) != revision:
+            return dict(success=False, error_type='batch_interrupted', results=results, stopped_at=index+1)
+        ident = 'batch-' + hashlib.sha256(token.encode()).hexdigest() + '-' + str(index)
+        result = engine._submit(p, ident, refs, None, batch=(quote, revision))
+        results.append(result)
+        if not result.get('success'):
+            return dict(success=False, results=results, stopped_at=index+1, error_type=result.get('error_type'))
+    return dict(success=True, results=results, planning_usd=float(total))

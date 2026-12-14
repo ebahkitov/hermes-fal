@@ -25,10 +25,11 @@ QUEUE = 'https://queue.fal.run/'
 
 
 from .contracts import VIDEO
+from .specialists import SPECIAL
 
 
 def supported_endpoints():
-    return {VIDEO} | {endpoint for row in MODEL_BY_ID.values()
+    return {VIDEO, *SPECIAL.values()} | {endpoint for row in MODEL_BY_ID.values()
             for endpoint in (row['id'], row.get('edit_endpoint')) if endpoint}
 
 
@@ -84,7 +85,7 @@ class Client:
             if row['unit'] != 'videos' or not 0 < price <= max_estimate_usd:
                 raise SafeError('video_tariff_unavailable_or_over_limit')
             return dict(row, estimated_usd=price, planning_usd=price)
-        if row['unit'] != 'megapixels':
+        if model in SPECIAL.values() or row['unit'] != 'megapixels':
             try:
                 quote = input_estimate(model, self.key, payload)
             except PreflightError as error:
@@ -95,6 +96,9 @@ class Client:
         size = payload['image_size']
         # Round UP to whole MP; conservative planning value, not a FAL billing cap.
         units = math.ceil(size['width'] * size['height'] / 1_000_000) * payload.get('num_images', 1)
+        if model == 'fal-ai/flux-2/klein/9b/edit':
+            # This endpoint charges one additional MP per resized source image.
+            units += len(payload.get('image_urls', []))
         estimate = round(units * row['unit_price'], 8)
         if estimate > max_estimate_usd:
             raise SafeError('estimate_exceeds_local_limit')
@@ -257,6 +261,14 @@ class Engine:
         self.clock, self.sleep = clock, sleep
 
     def generate(self, prompt, aspect_ratio=None, *, model=None, settings=None, request_token=None,
+                 requested_resolution=None, images=None, mask=None, **kwargs):
+        prepared = self.prepare(prompt, aspect_ratio, model=model, settings=settings,
+                                requested_resolution=requested_resolution, images=images, mask=mask, **kwargs)
+        if 'error_type' in prepared:
+            return prepared
+        return self._submit(prepared, request_token, images, mask)
+
+    def prepare(self, prompt, aspect_ratio=None, *, model=None, settings=None,
                  requested_resolution=None,
                  images=None, mask=None, image_url=None, reference_image_urls=None, **kwargs):
         if image_url or reference_image_urls:
@@ -291,6 +303,14 @@ class Engine:
                     raise ValueError('requested_resolution_conflicts_with_prompt')
                 requested_resolution = prompt_resolution
             prepared = prepare_generation(effective, prompt.strip(), images, mask, requested_resolution)
+            from .native_photo import apply
+            apply(prepared,kwargs.get('native'))
+            if kwargs.get('markup'):
+                if (prepared['model'] not in ('openai/gpt-image-2.6/sunburst/edit','openai/gpt-image-2.6/flare/edit')
+                        or mask or not images):
+                    raise ValueError('unsupported_markup')
+                prepared['payload']['markup_image_url']=kwargs['markup']
+                prepared['markup']=True
             settings = prepared['settings']
             width, height = prepared['width'], prepared['height']
             if explicit and any((int(w), int(h)) != (width, height) for w, h in explicit):
@@ -298,7 +318,7 @@ class Engine:
         except (ValueError, TypeError) as error:
             return failure(str(error) if isinstance(error, ValueError) else 'invalid_settings',
                            inference_submitted=False)
-        return self._submit(prepared, request_token, images, mask)
+        return prepared
 
     def video(self, prompt, limit, request_token=None):
         if not self.session or self.session == 'default':
@@ -316,14 +336,14 @@ class Engine:
                                  width=None, height=None, requires_nsfw_flags=False,
                                  safety_policy='wan_input_output'), request_token, None, None)
 
-    def _submit(self, prepared, request_token, images, mask):
+    def _submit(self, prepared, request_token, images, mask, *, batch=None):
         settings = prepared['settings']
         width, height = prepared['width'], prepared['height']
         model, aspect_ratio = prepared['model'], settings['aspect_ratio']
         count = settings['num_images']
         steps = prepared['steps']
         payload = dict(prepared['payload'])
-        if model != VIDEO:
+        if model not in (VIDEO,SPECIAL['upscale'],SPECIAL['recraft']):
             payload['sync_mode'] = False
         if (self.journal.path.parent/'budget-1usd.enabled').is_file() and payload.get('enable_safety_checker') is not True:
             return failure('test_mode_requires_explicit_safety_checker', inference_submitted=False)
@@ -355,17 +375,22 @@ class Engine:
                    'output_format': settings['output_format'],
                    'tariff':{key:quote.get(key) for key in ('currency','unit','unit_price','tariff_signature')},
                    'max_estimate_usd': settings['max_estimate_usd']}
+        if prepared.get('native') or prepared.get('markup'):
+            profile['native']=prepared.get('native',{})
+            profile['markup']=bool(prepared.get('markup'))
         profile_hash = hashlib.sha256(json.dumps(profile, sort_keys=True).encode()).hexdigest()
         previous_profile, revision = self.journal.consent_state(self.session)
-        size_label = 'Видео 580p, 16:9, 81 кадр, 24 кадра/с' if model == VIDEO else (f'{width}×{height}' if width and height else
+        size_label = 'Размер по параметрам инструмента' if model in SPECIAL.values() else 'Видео 580p, 16:9, 81 кадр, 24 кадра/с' if model == VIDEO else (f'{width}×{height}' if width and height else
                       ('0.5K' if settings['resolution']==512 else f'{settings["resolution"]//1024}K')+' (уровень площади)')
         price_label = (f'{quote["unit_price"]} USD/MP; {quote["rounded_megapixels"]} MP с округлением вверх'
                        if quote.get('unit')=='megapixels' else
                        f'Расчёт FAL по входным данным; резерв 2×: {quote.get("planning_usd")} USD')
+        if model == 'fal-ai/flux-2/klein/9b/edit':
+            price_label += ' с учётом входных фото'
         if model == VIDEO:
             price_label = f"{quote['unit_price']} USD за ролик"
         notice = (f'FAL: {count} шт.; оценка {quote["estimated_usd"]} USD за запрос.\n'
-                  f'{size_label}, {settings["output_format"].upper()}; фильтр ВКЛЮЧЁН; без апскейла.\n'
+                  f'{size_label}, {settings["output_format"].upper()}; фильтр ВКЛЮЧЁН; без дополнительного апскейла.\n'
                   f'Модель: {model}; качество: {settings["quality"]}'+(f', {steps} шагов' if steps else '')+'.\n'
                   f'Референсов: {len(images or [])}; маска: {"да" if mask else "нет"}.\n'
                   f'Цена: {price_label}. Порог за запрос: {settings["max_estimate_usd"]} USD.\n'
@@ -377,7 +402,15 @@ class Engine:
                   'Промпт (данные изображения):\n' + json.dumps(payload['prompt'], ensure_ascii=False))
         if model == VIDEO:
             notice = notice.split('Разрешить эту')[0] + 'Разрешить одно видео?\n' + json.dumps(payload['prompt'], ensure_ascii=False)
-        needs_consent = model == VIDEO or previous_profile != profile_hash
+        if batch is not None:
+            if batch != (quote, (previous_profile, revision)):
+                return failure('batch_quote_or_settings_changed', inference_submitted=False)
+            # Journal.reserve still checks this revision atomically. No reusable grant.
+            profile_hash = previous_profile
+        custom = 'native' in profile
+        if custom:
+            notice = notice.split('Разрешить эту')[0] + 'Только этот запрос. Разметка PNG: ' + ('да' if profile['markup'] else 'нет') + '\n' + json.dumps(profile['native'],ensure_ascii=False) + '\n' + json.dumps(payload['prompt'],ensure_ascii=False)
+        needs_consent = batch is None and (custom or model == VIDEO or previous_profile != profile_hash)
         if needs_consent and self.consent(notice) != 'accept':
             return failure('cost_consent_declined', inference_submitted=False)
         try:
@@ -386,7 +419,10 @@ class Engine:
                 return failure('price_changed_request_new_confirmation', inference_submitted=False)
         except SafeError as error:
             return failure(str(error), inference_submitted=False)
-        if needs_consent and not self.journal.grant_consent(self.session, profile_hash, revision):
+        if custom and batch is None:
+            # One request only. Journal.reserve still compares the original grant and revision.
+            profile_hash=previous_profile
+        if needs_consent and not custom and not self.journal.grant_consent(self.session, profile_hash, revision):
             return failure('settings_changed_request_new_confirmation', inference_submitted=False)
         record = {'state': 'SUBMITTING', 'model': model, 'aspect_ratio': aspect_ratio,
                   'quote': quote, 'safety_checker': True, 'created_at': time.time(),
@@ -464,6 +500,10 @@ class Engine:
                         return response
                     images, flags = result.get('images'), result.get('has_nsfw_concepts')
                     count = record.get('num_images', 1)
+                    if record['model']==SPECIAL['upscale'] and isinstance(result.get('image'),dict):
+                        images=[result['image']]
+                    if record['model']==SPECIAL['layers'] and isinstance(images,list) and 1<=len(images)<=11:
+                        count=len(images)
                     needs_flags = record.get('requires_nsfw_flags', True)
                     if (result.get('error') or ((needs_flags or flags is not None)
                             and (not isinstance(flags, list) or len(flags) != count
@@ -475,6 +515,11 @@ class Engine:
                             or any(not isinstance(image, dict) or not media_url(image.get('url')) for image in images)):
                         raise SafeError('invalid_image_result')
                     for item in images:
+                        if record.get('settings',{}).get('output_format')=='svg':
+                            for k in ('width','height'):
+                                if type(item.get(k)) is not int or item[k]<=0:
+                                    item[k]=None
+                            continue
                         if any(type(item.get(k)) is not int or item[k] <= 0 for k in ('width','height')):
                             try:
                                 item['width'],item['height']=image_dimensions(item['url'])
@@ -494,6 +539,15 @@ class Engine:
                                      if all(record['requested_size'].get(k) is not None for k in ('width','height')) else None),
                                 'estimated_cost': record['quote'], 'actual_cost': None,
                                 'cost_consent': 'chat_profile', 'upscaled': False}
+                    if record['model']==SPECIAL['upscale']:
+                        response['upscaled']=True
+                    if record['model']==SPECIAL['layers']:
+                        response['modality']='layers'
+                    if type(result.get('seed')) is int:
+                        response['seed']=result['seed']
+                    if isinstance(result.get('description'),str):
+                        response['model_description']=result['description'][:4000]
+                    response['output_format']=record.get('settings',{}).get('output_format')
                     record.update(state='COMPLETED', result=response)
                     self.journal.put(job_id, record)
                     return response

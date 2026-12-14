@@ -10,7 +10,7 @@ const transformed = original
   .replace(/^import React,.*from 'react'\r?\n/m, '')
   .replace(/^import \{[\s\S]*?\} from '@hermes\/plugin-sdk'\r?\n/m, '')
   .replace('export default {', 'const plugin = {')
-  + '\nglobalThis.testApi = { FalPanel, createSessionClient, createCatalogClient, quickModels, familyModels, createDraftPreview, billingView, modelSelectors, chooseModel, russianLabel, priceLabel, estimateLabel, validateValues, modelQualities, qualityLabel, qualityChoices, availableResolutions, availableRatios, availableCounts, availableFormats, imageSize, ratioLabel, resolutionLabel, FalPopover, nativeSettingsHref, FalSettingsPage, plugin };'
+  + '\nglobalThis.testApi = { photoChoices, NativeControls, FalPanel, createSessionClient, createCatalogClient, quickModels, familyModels, createDraftPreview, billingView, modelSelectors, chooseModel, russianLabel, priceLabel, estimateLabel, validateValues, modelQualities, qualityLabel, qualityChoices, availableResolutions, availableRatios, availableCounts, availableFormats, imageSize, ratioLabel, resolutionLabel, FalPopover, nativeSettingsHref, FalSettingsPage, plugin };'
 
 function bridgeFixture() {
   const state = { session: 'chat-a', profile: 'default', connection: 'computer-a', epoch: 1, busy: {} }
@@ -745,4 +745,12 @@ test('gateway permission failure never triggers a compatibility probe', async ()
   const client=api.createSessionClient(f.bridge,f.epoch)
   await assert.rejects(client.load(client.capture()),e=>e.data.reason==='denied')
   assert.deepEqual(f.calls,['runtime.describe'])
+})
+
+test('sets separate generation, photo editing and mask support without fallback',()=>{
+  const models=[{id:'a',photo_set:'economy'}, {id:'b',editing:true,photo_set:'economy'},
+    {id:'c',photo_set:'pro',editing:true,supports_mask:true}]
+  assert.deepEqual(api.photoChoices(models,'economy','edit').map(m=>m.id),['b'])
+  assert.deepEqual(api.photoChoices(models,'economy','mask'),[])
+  assert.deepEqual(api.photoChoices(models,'pro','mask').map(m=>m.id),['c'])
 })

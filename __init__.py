@@ -132,11 +132,11 @@ def register(ctx):
         with lock:mode=turns.get(turn_key(session_id, turn_id, task_id))
         if not mode:return
         target='chat_image_generate' if mode=='chat' else 'fal_safe_generate'
-        if tool_name in (target,'clarify','vision_analyze','fal_safe_status','tool_search','tool_describe'):return
+        if tool_name in (target,'clarify','vision_analyze','fal_safe_status','fal_safe_photo','tool_search','tool_describe'):return
         if tool_name=='tool_call':
             args=kw.get('args') or {}
             calls=args.get('calls') if isinstance(args,dict) else None
-            if isinstance(calls,list) and len(calls)==1 and isinstance(calls[0],dict) and calls[0].get('name')==target:return
+            if isinstance(calls,list) and len(calls)==1 and isinstance(calls[0],dict) and calls[0].get('name') in (target,'fal_safe_photo','fal_safe_status'):return
         if tool_name:
             return dict(action='block',message=guide(mode)['context'])
 
@@ -144,7 +144,7 @@ def register(ctx):
         with lock:mode=turns.get(turn_key(session_id, turn_id, task_id))
         if not mode or not isinstance(request.get('tools'),list):return
         target='chat_image_generate' if mode=='chat' else 'fal_safe_generate'
-        allowed={target,'clarify','vision_analyze','fal_safe_status'}
+        allowed={target,'clarify','vision_analyze','fal_safe_status','fal_safe_photo'}
         tools=[tool for tool in request['tools'] if isinstance(tool,dict) and
                (tool.get('name') or (tool.get('function') or {}).get('name')) in allowed]
         if not any((t.get('name') or (t.get('function') or {}).get('name'))==target for t in tools):
@@ -189,15 +189,82 @@ def register(ctx):
             return json.dumps(make_engine(session).video(args.get('prompt'), settings['max_estimate_usd'], request_token))
         if args.get('media', 'image') != 'image':
             return json.dumps(failure('invalid_media', inference_submitted=False))
-        extra={}
+        from .catalog import MODEL_BY_ID
+        from .native_photo import FIELDS, preferences as native_values, validate
+        from .illustrations import attach
+        editing=bool(args.get('batch_images') or args.get('reference_images'))
+        endpoint=MODEL_BY_ID.get(settings['model'],{}).get('edit_endpoint') if editing else settings['model']
+        from .specialists import SPECIAL, prepare as prepare_special
+        operation=args.get('operation')
+        if operation is not None:
+            if (not isinstance(operation,str) or operation not in SPECIAL
+                    or set(args)-{'operation','prompt','native','reference_images','pdf','pages','media'}):
+                return json.dumps(failure('invalid_special_operation',inference_submitted=False))
+            endpoint=SPECIAL[operation]
+        selected=native_values(Journal(data_directory()),session,endpoint) if endpoint in FIELDS else {}
+        try:
+            custom=validate(endpoint,{**selected,**args.get('native',{})})
+        except (ValueError,TypeError):
+            return json.dumps(failure('unsupported_model_control',inference_submitted=False))
+        pages=args.get('pages')
+        pdf=args.get('pdf') is True or pages is not None
+        if pages is not None:
+            from .publication import copy_for
+            try:
+                count=custom.get('num_images',1) if operation else settings.get('num_images',1)
+                copy_for(pages,len(args.get('batch_images') or args.get('series_prompts') or [None])*count)
+            except (TypeError,ValueError):
+                return json.dumps(failure('one_title_and_text_per_image_required',inference_submitted=False))
+        if pdf and custom.get('output_format') in ('gif','svg'):
+            return json.dumps(failure('pdf_static_images_only',inference_submitted=False))
+        if 'batch_images' in args or 'series_prompts' in args:
+            from .batch import run_batch
+            keys = set(args) - {'prompt', 'media', 'requested_resolution','pdf','native','pages'}
+            if keys not in ({'batch_images'}, {'series_prompts'}):
+                return json.dumps(failure('ambiguous_batch', inference_submitted=False))
+            photos = 'batch_images' in args
+            values = args.get('batch_images' if photos else 'series_prompts')
+            if not isinstance(values, list) or not 2 <= len(values) <= 12 or not all(
+                    isinstance(v, str) and v.strip() for v in values):
+                return json.dumps(failure('invalid_batch', inference_submitted=False))
+            try:
+                items = [(args['prompt'], prepare_references([v], task_id=kwargs.get('task_id'))[0][0])
+                         if photos else (args['prompt'] + '\n' + v, None) for v in values]
+            except Exception:
+                return json.dumps(failure('invalid_batch_sources', inference_submitted=False))
+            def active():
+                return (interactive_chat_allowed() and chat_identity() == session
+                        and source(data_directory(), session) == 'fal'
+                        and preferences().effective(session) == settings)
+            result=run_batch(make_engine(session),items,settings,request_token,active,
+                             args.get('requested_resolution'),native=custom)
+            if pdf:
+                attach(result,Journal(data_directory()),session,pages)
+            return json.dumps(result,ensure_ascii=False)
+        extra={'native':custom} if custom else {}
+        markup=args.get('markup_image')
+        if markup and (args.get('mask_image') or not args.get('reference_images')):
+            return json.dumps(failure('invalid_markup_reference',inference_submitted=False))
         if args.get('reference_images') or args.get('mask_image'):
             try:
-                images, mask = prepare_references(args.get('reference_images'),args.get('mask_image'),task_id=kwargs.get('task_id'))
-                extra={'images':images,'mask':mask}
+                images, mask = prepare_references(args.get('reference_images'),markup or args.get('mask_image'),task_id=kwargs.get('task_id'))
+                extra.update(images=images,mask=None if markup else mask)
+                if markup:
+                    from .native_photo import check_markup
+                    check_markup(images[0],mask)
+                    extra['markup']=mask
             except Exception:
                 return json.dumps(failure('reference_image_unavailable_or_unsafe',inference_submitted=False))
-        result = make_engine(session).generate(args.get('prompt'), settings=settings, request_token=request_token,
-                                               requested_resolution=args.get('requested_resolution'), **extra)
+        if operation:
+            try:
+                refs=extra.get('images',[])
+                prepared=prepare_special(operation,args.get('prompt'),refs,custom,settings['max_estimate_usd'])
+            except (TypeError,ValueError):
+                return json.dumps(failure('invalid_special_input',inference_submitted=False))
+            result=make_engine(session)._submit(prepared,request_token,refs,None)
+        else:
+            result = make_engine(session).generate(args.get('prompt'), settings=settings, request_token=request_token,
+                                                   requested_resolution=args.get('requested_resolution'), **extra)
         if result.get('error_type')=='estimate_http_413':
             result['display_hint']=('FAL rejected the price estimate before inference. Do not retry or remove references. '
                                     'Ask for smaller JPEG attachments or suggest switching to ChatGPT in the FAL panel. '
@@ -206,16 +273,62 @@ def register(ctx):
             result['display_hint'] = 'Display only the generated images. Do not append request IDs, safety flags, dimensions or diagnostic captions unless asked. Do not claim a visual inspection you did not perform.'
             if result.get('size_matches_request') is False:
                 result['display_hint']='Show the image and clearly explain that FAL returned a different pixel size than requested. Do not retry automatically.'
+        if pdf:
+            attach(result,Journal(data_directory()),session,pages)
         return json.dumps(result, ensure_ascii=False)
+
+    from .specialists import SPECIAL
+    pages_schema={'type':'array','minItems':1,'maxItems':48,
+        'description':'For illustrated material, stories and editorial layouts always compose matching text in the user language. One object per output in order. Automatically creates ONE typeset PDF. No mode selection.',
+        'items':{'type':'object','additionalProperties':False,'properties':{
+            'title':{'type':'string','maxLength':110},'text':{'type':'string','maxLength':1400}}}}
+    def photo(args,**kwargs):
+        from .native_photo import FIELDS
+        from .illustrations import export
+        from .catalog import MODEL_BY_ID
+        sid=chat_identity()
+        if args.get('operation')=='pdf':
+            return json.dumps(export(Journal(data_directory()),sid,args.get('jobs'),pages=args.get('pages')),ensure_ascii=False)
+        model=preferences().effective(sid)['model']
+        row=MODEL_BY_ID[model]
+        from .specialists import SPECIAL
+        return json.dumps(dict(outputs_per_request=preferences().effective(sid).get('num_images',1),
+                               workflow={'series':'series_prompts: 2-12 scenes plus common prompt',
+                                         'batch':'batch_images: 2-12 user attachments plus common prompt',
+                                         'publication':'pages: one title and text per output. Reuse jobs for text revisions.',
+                                         'layers':'Qwen: one image to separate layer images, not PSD',
+                                         'upscale':'Topaz: one image to enlarged image'},
+                               specialists={name:FIELDS[e] for name,e in SPECIAL.items()},model=model,generation=FIELDS.get(model,{}),
+                               editing=FIELDS.get(row.get('edit_endpoint')),mask=row.get('supports_mask',False),
+                               max_references=row.get('max_reference_images',0),
+                               markup=model.startswith('openai/gpt-image-2.6/')),ensure_ascii=False)
+    ctx.register_tool(name='fal_safe_photo',toolset='fal_safe',handler=photo,
+        description='Read active model controls or assemble one PDF from existing images without inference.',
+        schema={'name':'fal_safe_photo','description':'Use capabilities before native controls. For PDF pass ordered job IDs from this chat. No generation.',
+                'parameters':{'type':'object','additionalProperties':False,'required':['operation'],
+                              'properties':{'pages':pages_schema,'operation':{'type':'string','enum':['capabilities','pdf']},
+                                            'jobs':{'type':'array','items':{'type':'string'},'maxItems':48}}}})
 
     ctx.register_tool(name='fal_safe_generate', toolset='fal_safe', handler=generate, requires_env=['FAL_KEY'],
         description='Create a short Wan video from text or FAL images using saved chat settings, mandatory safety and chat cost consent.', emoji='🎨',
         schema={'name': 'fal_safe_generate',
-                'description': 'For explicit video requests use media=video with prompt only. Otherwise generate or edit images using saved FAL settings for THIS chat. Include reference_images ONLY from images explicitly attached/identified by the user for this request. Safety always ON. First use asks for human cost consent; same settings and tariff reuse that chat consent. Model, quality, size, references count or output count changes require confirmation again. No hidden retries: use fal_safe_status. No upscale. Display images without technical captions.',
+                'description': 'For explicit video requests use media=video with prompt only. Otherwise generate or edit images using saved FAL settings for THIS chat. Include reference_images ONLY from images explicitly attached/identified by the user for this request. Safety always ON. First use asks for human cost consent; same settings and tariff reuse that chat consent. Model, quality, size, references count or output count changes require confirmation again. No hidden retries: use fal_safe_status. Use fal_safe_photo capabilities for controls. For illustrated stories and publications always supply pages and return one PDF unless requested otherwise. Display images without technical captions.',
                 'parameters': {'type': 'object', 'properties': {
                     'prompt': {'type': 'string', 'minLength': 1, 'maxLength': 4000},
                     'media': {'type':'string','enum':['image','video'],
                               'description':'Default image. Only for explicit text-to-video requests use video (Wan, 580p, 16:9, 81 frames, prompt only).'},
+                    'native': {'type':'object','description':'Only explicit extra model controls from fal_safe_photo capabilities for the exact operation. Never set URLs or safety options.'},
+                    'markup_image': {'type':'string','description':'Explicit transparent PNG annotation attachment for GPT Image 2.6 edits, without a mask.'},
+                    'operation':{'type':'string','enum':list(SPECIAL),
+                        'description':'Only for explicitly requested specialist operations. No silent model changes. Omit for normal image generation or editing.'},
+                    'pages':pages_schema,
+                    'pdf': {'type':'boolean','description':'If requested, also return all static images together in one local PDF, in order.'},
+                    'batch_images': {'type':'array','minItems':2,'maxItems':12,
+                        'items':{'type':'string','maxLength':4096},
+                        'description':'Only for explicit batch edits. Apply prompt separately to each user attachment, one output each. No mask or other references.'},
+                    'series_prompts': {'type':'array','minItems':2,'maxItems':12,
+                        'items':{'type':'string','maxLength':4000},
+                        'description':'Only for explicit illustration series. Separate subjects sharing prompt as the style. No references.'},
                     'requested_resolution': {'type': 'integer', 'minimum': 512, 'maximum': 16384,
                         'description': 'Size ONLY when explicitly requested (8K=8192; Nano uses native pixel-area tiers). Never omit or shrink to fit settings. Unsupported sizes stop without payment.'},
                     'reference_images': {'type':'array','maxItems':16,'items':{'type':'string','maxLength':4096},
@@ -238,7 +351,9 @@ def register(ctx):
         sid = canonical_session(session_id)
         if source(data_directory(), sid) != 'fal':
             raise ValueError('fal_disabled_for_chat')
-        return run(Journal(data_directory()), sid, params, get_secret('FAL_KEY') or '')
+        result=run(Journal(data_directory()), sid, params, get_secret('FAL_KEY') or '')
+        result['session_id']=session_id
+        return result
     ctx.register_rpc('studio', studio)
 
     def enrich(snapshot):
