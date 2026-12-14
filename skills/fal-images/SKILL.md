@@ -1,7 +1,7 @@
 ---
 name: fal-images
 description: Создание и редактирование изображений FAL с настройками текущего чата.
-version: 1.3.4
+version: 1.3.5
 platforms: [windows, linux, macos]
 metadata:
   hermes:

@@ -202,7 +202,18 @@ class AdapterTests(unittest.TestCase):
             self.assertEqual(set(result['rates']),{model,model+'/edit'})
             self.assertEqual(result['rates'][model][0]['unit_price'],0)
             self.assertEqual(service.fetch.call_args.args[0],'models/pricing')
-            self.assertNotIn('unexpected',service.fetch.call_args.args[1]['endpoint_id'])
+            self.assertTrue(all('unexpected' not in c.args[1]['endpoint_id'] for c in service.fetch.call_args_list))
+            from_error=sys.modules[self.adapter.Discovery.__module__].DiscoveryError
+            def partial(resource,params,key):
+                if 'fal-ai/topaz/upscale/image' in params['endpoint_id']:
+                    raise from_error('catalog_http_404')
+                return service.fetch.return_value
+            service.fetch.side_effect=partial
+            self.assertEqual(call({'rates_only':True})['rates'],result['rates'])
+            service.fetch.reset_mock()
+            service.fetch.side_effect=from_error('catalog_http_429')
+            self.assertEqual(call({'rates_only':True})['rates'],{})
+            service.fetch.assert_called_once()
 
     def test_profile_stacks_and_character(self):
         sid='chat-authoritative'

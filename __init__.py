@@ -615,7 +615,12 @@ def register(ctx):
                 ids.add(row['id'])
                 if row.get('edit_endpoint'):
                     ids.add(row['edit_endpoint'])
-            rates,_=service.rates(sorted(ids),key)
+            # An unrated Topaz route makes FAL reject the entire price list with 404.
+            isolated=SPECIAL['upscale']
+            rates,error=service.rates(sorted(ids-{isolated}),key,isolate_missing=True)
+            if error in (None,'catalog_http_404'):
+                extra,_=service.rates([isolated],key)
+                rates.update(extra)
             return {'rates':rates,'edits':{r['id']:r['edit_endpoint'] for r in MODEL_CATALOG if r.get('edit_endpoint')}}
         result=catalog_service().snapshot(refresh=params.get('refresh') is True)
         result['billing_key_configured']=billing_configured()

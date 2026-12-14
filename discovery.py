@@ -226,15 +226,19 @@ class Discovery:
             seen.add(cursor)
         raise DiscoveryError('catalog_page_limit')
 
-    def rates(self, ids, key):
+    def rates(self, ids, key, *, isolate_missing=False):
         prices, price_error = {}, None
-        for start in range(0, len(ids), 50):
+        from collections import deque
+        pending=deque(ids[i:i+50] for i in range(0,len(ids),50))
+        splits=3 if isolate_missing else 0
+        while pending:
+            group=pending.popleft()
             try:
-                page = self.fetch('models/pricing', {'endpoint_id': ids[start:start + 50]}, key)
+                page = self.fetch('models/pricing', {'endpoint_id': group}, key)
                 if not isinstance(page.get('prices'), list):
                     raise DiscoveryError('invalid_pricing_shape')
                 for item in page['prices']:
-                    if not isinstance(item, dict) or item.get('endpoint_id') not in ids[start:start + 50]:
+                    if not isinstance(item, dict) or item.get('endpoint_id') not in group:
                         continue
                     amount, unit, currency = item.get('unit_price'), item.get('unit'), item.get('currency')
                     if (type(amount) not in (int, float) or not math.isfinite(amount) or amount < 0
@@ -245,6 +249,12 @@ class Discovery:
                                                                       'currency': currency})
             except DiscoveryError as error:
                 price_error = str(error)
+                if price_error=='catalog_http_404' and len(group)>1 and splits:
+                    mid=len(group)//2
+                    pending.extend([group[:mid],group[mid:]])
+                    splits-=1
+                elif isolate_missing and price_error!='catalog_http_404':
+                    break
         return prices, price_error
 
     def _refresh(self, key):
