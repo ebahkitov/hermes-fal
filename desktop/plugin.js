@@ -228,6 +228,10 @@ function createCatalogClient(bridge, epoch) {
       await checkPluginRpc(bridge, scope, current)
       return unpack(await requestScoped(bridge, scope, `plugin.${PLUGIN}.catalog.get`, { refresh: !!refresh }, current), scope)
     },
+    async stacks(scope, stacks, previous) {
+      check(scope)
+      return unpack(await requestScoped(bridge,scope,`plugin.${PLUGIN}.catalog.set`,{stacks,previous},current),scope)
+    },
     async save(scope, enabledIds, models, retainedIds = []) {
       check(scope)
       const allowed = new Set(models.filter(model => model.supported === true).map(model => model.id))
@@ -567,10 +571,8 @@ function NativeControls({scope,model,disabled}) {
         studioButton('Очистить поля',()=>{setValues({});setStatus('Нажмите «Применить инструменты» для сброса.')},busy||disabled)),
       h('small',{role:'status'},busy?'Загрузка…':status)))
 }
-function Studio({scope, models, disabled, apply, draft}) {
+function Studio({scope,disabled}) {
   const [page,setPage]=useState(null)
-  const [offers,setOffers]=useState(null)
-  const [connected,setConnected]=useState(false)
   const [pending,setPending]=useState(false)
   const [error,setError]=useState('')
   const [cap,setCap]=useState('')
@@ -591,7 +593,6 @@ function Studio({scope, models, disabled, apply, draft}) {
         if(result.success)setDocumentPath(result.pdf)
         else setError('Не удалось собрать PDF. Проверьте доступность оригиналов и формат. Повторной генерации не было.')
       }
-      else if (action==='compare') {setOffers(result.offers);setConnected(result.configured)}
       else {
         setPage(result)
         setCap(String(result.cap??''))
@@ -601,27 +602,12 @@ function Studio({scope, models, disabled, apply, draft}) {
     finally { if (n===current.current) setPending(false) }
   }
   const locked=pending||disabled
-  const select=(id,quality='fast')=>apply({...draft,model:id,quality,num_images:1,resolution:'auto',aspect_ratio:'square',output_format:'png'})
-  const presets=[['Экономия',null,'fast'],['Баланс',/klein|flux-2/i,'balanced'],['Фото',/krea|dev|flux-2/i,'high'],
-    ['Дизайн',/gpt|seedream|banana|qwen/i,'high'],['Высокое качество',/banana|seedream|flux-2|gpt/i,'high']]
   return h('div',{style:studioStack},
-    h('div',{style:studioRow},studioButton('Проверить подключение и цены',()=>query('compare',{ids:models.map(m=>m.id)}),locked),
-      studioButton(page?'Скрыть галерею':'Галерея и бюджет',()=>page?setPage(null):query('list'),locked),
-      studioButton('Собрать PDF · '+jobs.length,()=>query('pdf',{jobs}),locked||!jobs.length)),
+    h('div',{style:studioRow},studioButton(page?'Скрыть галерею':'Галерея и бюджет',()=>page?setPage(null):query('list'),locked),
+      page && studioButton('Собрать PDF · '+jobs.length,()=>query('pdf',{jobs}),locked||!jobs.length)),
     documentPath && h('div',{style:studioStack},'PDF готов',h('input',{readOnly:true,value:documentPath,onFocus:e=>e.target.select()})),
     pending && h('span',{role:'status'},'Проверяем данные…'),
     error && h('span',{role:'alert'},error),
-    offers && h('div',{style:studioStack},
-      !connected && h('span',{role:'alert'},'В этом профиле нет ключа FAL. Добавьте его в настройках плагина.'),
-      connected && !offers.some(o=>o.price!=null) && h('span',{role:'alert'},'Проверка не прошла. Проверьте ключ, сеть и каталог моделей в настройках.'),
-      h('strong',null,'Есть оценка у '+offers.filter(o=>o.price!=null).length+' из '+offers.length+' моделей меню'),
-      'Один квадратный PNG, минимальный размер, быстрый режим. Цены с резервом. Выбор меняет черновик, проверьте итоговую цену ниже.',
-      h('div',{style:studioRow},...presets.map(([label,pattern,q])=>{
-        const row=offers.find(o=>o.price!=null && (!pattern || pattern.test(o.id)) && modelQualities(models.find(m=>m.id===o.id)).includes(q))
-        return h('span',{key:label},studioButton(label,()=>select(row.id,q),locked||!row))
-      })),
-      ...offers.map(o=>h('div',{key:o.id},studioButton(o.name+' · '+(o.price==null?'нет оценки':'$'+o.price),()=>select(o.id),locked||o.price==null))),
-      studioButton('Свернуть сравнение',()=>setOffers(null))),
     page && h('div',{style:studioStack},
       h('strong',null,'Этот чат · резервы по UTC'),
       'Сегодня $'+page.today+' · месяц $'+page.month+(page.cap==null?'':' · осталось $'+Math.max(0,page.cap-page.month).toFixed(4)),
@@ -642,8 +628,7 @@ function Studio({scope, models, disabled, apply, draft}) {
           h('div',{style:studioRow},h('a',{href:src,target:'_blank',rel:'noreferrer noopener'},'Открыть оригинал'),
                           item.format==='svg'&&'SVG'))),
         item.prompt && h('small',null,'Для повтора или вариации скопируйте промпт в чат и отправьте новый запрос.'),
-        item.prompt && h('textarea',{readOnly:true,value:item.prompt,onFocus:e=>e.target.select()}),
-        item.settings && studioButton('Вернуть параметры в черновик',()=>apply({...item.settings,max_estimate_usd:draft.max_estimate_usd}),locked))),
+        item.prompt && h('textarea',{readOnly:true,value:item.prompt,onFocus:e=>e.target.select()}))),
       h('div',{style:studioRow},studioButton('Назад',()=>query('list',{offset:page.offset-12}),locked||!page.offset),
         studioButton('Далее',()=>query('list',{offset:page.offset+12}),locked||page.offset+12>=page.total))),
     h('small',null,'Для видео напишите в чате «Создай видео…». Wan 2.2 · 580p · 16:9 · один ролик с отдельным подтверждением.'))
@@ -653,35 +638,30 @@ function photoChoices(catalog, tier, use) {
   return catalog.filter(m=>m.photo_set===tier && (use==='draw' || (m.editing && (use==='edit' || m.supports_mask))))
 }
 
-function PhotoSets({catalog,draft,disabled,choose}) {
-  const active=catalog.find(m=>m.id===draft.model)
-  const [tier,setTier]=useState(active?.photo_set || 'economy')
-  const [use,setUse]=useState('draw')
-  const [count,setCount]=useState(2)
-  const rows=photoChoices(catalog,tier,use)
-  const first=rows[0]
-  return h('section',{style:{...studioStack,border:'1px solid #8794ab55',borderRadius:12,padding:12}},
-    h('strong',null,'Фото и иллюстрации'),
-    h('div',{style:studioRow},...[['economy','Эконом'],['standard','Средний'],['pro','Топ']].map(([key,title])=>
-      h('button',{key,type:'button','aria-pressed':tier===key,disabled,onClick:()=>setTier(key),
-        style:{flex:1,border:0,borderRadius:8,padding:9,cursor:'pointer',background:tier===key?'#2563eb':'#8297bd22',
-          color:tier===key?'white':'inherit',fontWeight:600}},title))),
-    h('select',{'aria-label':'Операция',value:use,onChange:e=>setUse(e.target.value),disabled,style:{padding:6,maxWidth:'100%'}},
-      h('option',{value:'draw'},'Иллюстрация'),h('option',{value:'edit'},'Правка по фото'),h('option',{value:'mask'},'Правка с маской')),
-    first && h('small',null,'Порог набора до $'+first.suggested_cap+' за запрос. Сохраняется меньший из текущего и предложенного порогов.'),
-    ...rows.map(m=>h('button',{type:'button',key:m.id,disabled:disabled||!m.catalog_available,
-      onClick:()=>choose(m),style:{display:'flex',flexWrap:'wrap',gap:6,justifyContent:'space-between',padding:9,borderRadius:8,
-        background:draft.model===m.id?'#347bff24':'transparent',border:'1px solid #8794ab55',color:'inherit',cursor:'pointer'}},
-      h('strong',null,m.display),h('small',null,!m.catalog_available?'Проверьте каталог':m.id===draft.model?'В черновике':m.supports_mask?'Фото и маска':m.editing?'Фото':'Иллюстрации'))),
-    !rows.length && h('span',null,'В этом наборе нет совместимой модели. Другой набор можно выбрать вручную.'),
-    h('small',null,'Выберите модель и сохраните параметры чата. Набор не меняет избранное. Тариф подтверждается перед отправкой.'),
-    use!=='mask' && h('details',null,h('summary',{style:{cursor:'pointer'}},'План серии'),
-      h('div',{style:studioStack},
-        h('label',null,'Работ ',h('input',{type:'number',min:2,max:12,value:count,onChange:e=>setCount(e.target.value)})),
-        Number.isInteger(+count)&&+count>=2&&+count<=12&&rows.some(m=>m.id===draft.model)&&+draft.num_images===1?
-          h('span',null,'До $'+(+count*Number(draft.max_estimate_usd)).toFixed(3)+' по локальным порогам. Итоговый резерв появится при подтверждении в чате.'):
-          h('span',null,'Выберите модель набора, 2–12 работ и по одному результату на запрос.'),
-        h('small',null,use==='edit'?'Прикрепите фотографии к чату. Попросите применить правку к каждой отдельно.':'Перечислите сюжеты в чате и попросите серию отдельных иллюстраций в общем стиле.'))))
+const tierNames={economy:'Эконом',standard:'Средний',pro:'Топ'}
+function StackEditor({snapshot,disabled,onSave}) {
+  const [tier,setTier]=useState('economy')
+  const [groups,setGroups]=useState(snapshot.stacks)
+  const choices=snapshot.choices
+  const byId=new Map(choices.map(c=>[c.id,c]))
+  const ids=groups[tier]
+  const valid=Object.values(groups).every(list=>list.some(id=>byId.has(id)&&!byId.get(id).special))
+  const update=list=>setGroups({...groups,[tier]:list})
+  return h('section',{style:{...studioStack,border:'1px solid var(--ui-stroke-secondary)',borderRadius:12,padding:14}},
+    h('strong',null,'Наборы моделей'),
+    h('div',{style:studioRow},...Object.entries(tierNames).map(([id,label])=>
+      h(Button,{key:id,type:'button',size:'sm',variant:tier===id?'primary':'outline',disabled,
+        'aria-pressed':tier===id,onClick:()=>setTier(id)},label+' · '+groups[id].length))),
+    h('small',null,'Первая совместимая модель имеет приоритет. Нужна хотя бы одна модель генерации в каждом наборе.'),
+    ...[...ids,...choices.map(c=>c.id).filter(id=>!ids.includes(id))].map(id=>{
+      const checked=ids.includes(id),row=byId.get(id)
+      return h('div',{key:id,style:{...studioRow,justifyContent:'space-between',padding:'4px 0'}},
+        h('label',{style:{overflowWrap:'anywhere'}},h('input',{type:'checkbox',disabled,checked,
+          onChange:()=>update(checked?ids.filter(x=>x!==id):[...ids,id])}),' ',row?.label||id),
+        checked&&!row?.special&&id!==ids[0]?studioButton('На первое место',()=>update([id,...ids.filter(x=>x!==id)]),disabled):null)
+    }),
+    !valid&&h('span',{role:'alert'},'Добавьте модель генерации в каждый набор.'),
+    studioButton('Сохранить наборы',()=>onSave(groups),disabled||!valid||JSON.stringify(groups)===JSON.stringify(snapshot.stacks)))
 }
 
 function FalPanel() {
@@ -700,12 +680,6 @@ function FalPanel() {
   const [error, setError] = useState('')
   const [message, setMessage] = useState('')
   const [refresh, setRefresh] = useState(0)
-  const [draftPreview, setDraftPreview] = useState(null)
-  const [previewLoading, setPreviewLoading] = useState(false)
-  const previewController = useRef(null)
-  if (!previewController.current) previewController.current = createDraftPreview(api, {
-    clear: () => setDraftPreview(null), pending: setPreviewLoading, result: setDraftPreview
-  })
   const sequence = useRef(0)
   const lock = useRef(false)
   const loadedScope = useRef(null)
@@ -746,56 +720,6 @@ function FalPanel() {
   const busy = !!busyMap?.[sessionId]
   const scopeReady = !!loadedScope.current && api.current(loadedScope.current)
   const disabled = !scopeReady || !snapshot || !draft || loading || pending || busy
-  const dirty = !equalSettings(draft, snapshot?.settings)
-  const catalog = Array.isArray(snapshot?.catalog) ? snapshot.catalog : []
-  const selectedModel = catalog.find(model => model.id === draft?.model)
-  const menuModels = familyModels(snapshot, draft?.model)
-  const selectors = modelSelectors(menuModels, draft?.model)
-  const previouslySelected = menuModels.some(model => model.id === draft?.model && model.previouslySelected)
-  const selectedSize = imageSize(draft, catalog)
-  const ratioChoices = availableRatios(draft, catalog)
-  const countChoices = availableCounts(draft, catalog)
-  const formatChoices = availableFormats(draft, catalog)
-  const completeCapabilities = !!selectedSize && ratioChoices.length > 0 && countChoices.length > 0 && formatChoices.length > 0
-  const previewSignature = draft ? JSON.stringify(valuesFrom(draft)) : ''
-  const currentPreview = draftPreview?.signature === previewSignature && scopeReady ? draftPreview : null
-  useEffect(() => {
-    if (!draft || !scopeReady || snapshot?.image_source !== 'fal') {
-      previewController.current.stop()
-      setDraftPreview(null)
-      setPreviewLoading(false)
-      return
-    }
-    previewController.current.update(loadedScope.current, valuesFrom(draft))
-    return () => previewController.current.stop()
-  }, [draft, sessionId, profile, focusedOwner?.profile, focusedOwner?.connectionId, connection, activationEpoch, scopeReady])
-
-  const change = (key, value) => {
-    if (disabled || !api.current(loadedScope.current)) return
-    if (key === 'model' && catalog.find(model => model.id === value)?.catalog_available === false) return
-    previewController.current.stop()
-    setDraftPreview(null)
-    setPreviewLoading(true)
-    setDraft(previous => {
-      const next = { ...previous, [key]: value }
-      if (key === 'model') {
-        const qualities = modelQualities(catalog.find(model => model.id === value))
-        if (!qualities.includes(next.quality)) next.quality = qualities[0] || ''
-      }
-      const ratios = availableRatios(next, catalog)
-      if (!ratios.some(item => item.value === next.aspect_ratio) && ratios.length) next.aspect_ratio = ratios[0].value
-      const resolutions = availableResolutions(next, catalog)
-      if (!resolutions.includes(next.resolution) && resolutions.length) next.resolution = resolutions[0]
-      const counts = availableCounts(next, catalog)
-      if (!counts.includes(Number(next.num_images)) && counts.length) next.num_images = counts[counts.length - 1]
-      const formats = availableFormats(next, catalog)
-      if (!formats.includes(next.output_format) && formats.length) next.output_format = formats[0]
-      return next
-    })
-    setMessage('')
-    setError('')
-  }
-
   const act = async (method, scopeName) => {
     const scope = loadedScope.current
     if (!scope || !api.current(scope) || lock.current || disabled) return
@@ -805,8 +729,8 @@ function FalPanel() {
     setError('')
     setMessage('')
     try {
-      const params = method === 'source' ? { scope: 'chat', image_source: scopeName } : method === 'set' ? { scope: scopeName, values: validateValues(draft, catalog) } : {}
-      const result = await api.mutate(scope, method === 'source' ? 'set' : method, params)
+      const params = method === 'stack' ? {scope:'chat',stack:scopeName} : method === 'source' ? { scope: 'chat', image_source: scopeName } : {}
+      const result = await api.mutate(scope, ['stack','source'].includes(method) ? 'set' : method, params)
       if (!alive.current || ticket !== sequence.current || !api.current(scope)) return
       setSnapshot(result)
       setDraft(valuesFrom(result.settings))
@@ -832,98 +756,23 @@ function FalPanel() {
   }
   const active = !!sessionId && scopeReady && !loading && snapshot?.image_source === 'fal'
   const title = !sessionId ? 'FAL · откройте чат' : loading ? 'FAL · загрузка параметров…'
-    : snapshot?.image_source !== 'fal' ? 'Через чат · Авто' : draft ? `FAL · ${selectedModel?.display || draft.model}${previouslySelected ? ' · выбрана ранее' : ''} · ${qualityLabel(selectedModel, draft.quality) || 'качество'} · ${ratioLabel(draft, catalog)} · ${resolutionLabel(draft, catalog)} · ${draft.num_images} ${Number(draft.num_images) === 1 ? 'картинка' : 'картинки'}${dirty ? ' · не сохранено' : ''}`
-    : 'FAL · параметры изображений'
+    : active ? 'FAL · '+(tierNames[snapshot.stack]||'Подключено') : 'FAL · Выбрать набор'
   const controls = []
   if (draft && snapshot) {
-    controls.push(h(Choice, { key:'source', label:'Генерация в этом чате', value:snapshot.image_source || 'chat',
-      disabled:disabled || dirty || !snapshot.image_source, onChange:value=>act('source',value),
-      options:[{value:'chat',label:'Через чат · Авто'},{value:'fal',label:'Через выбранную модель FAL'}] }))
-    if (dirty) controls.push(h('small',{key:'savefirst'},'Сохраните изменения перед сменой режима.'))
-    if (snapshot.image_source !== 'fal') {
-      controls.push(h('p',{key:'note'},'FAL выключен. Сначала используется ChatGPT. Если он недоступен, Hermes выберет другой подключённый генератор с поддержкой задачи. У него может быть свой тариф.'))
-    } else {
-    if (scopeReady && expanded) controls.push(h(PhotoSets, {
-      key:JSON.stringify([sessionId,profile,connection,activationEpoch]), catalog,draft,disabled,
-      choose:m=>{
-        if (disabled || !api.current(loadedScope.current) || !m.catalog_available) return
-        const quality=modelQualities(m).includes('fast')?'fast':modelQualities(m)[0]
-        const preset={...draft,model:m.id,quality,num_images:1,resolution:'auto',aspect_ratio:'square',
-          output_format:'png',max_estimate_usd:Math.min(Number(draft.max_estimate_usd),m.suggested_cap)}
-        try {
-          setDraft(validateValues(preset,catalog))
-          setError('')
-          setMessage('Набор выбран. Проверьте стоимость и сохраните параметры чата.')
-        } catch {setError('Проверьте доступные параметры модели и текущий порог.')}
-      }
-    }))
-    if (scopeReady && expanded && selectedModel) controls.push(h(NativeControls,{
-      key:JSON.stringify(['native',sessionId,profile,connection,activationEpoch,selectedModel.id]),
-      scope:loadedScope.current,model:selectedModel,disabled:disabled||dirty}))
-    if (scopeReady && expanded) controls.push(h(Studio, {
-      key:JSON.stringify([sessionId,profile,connection,activationEpoch,focusedOwner?.profile,focusedOwner?.connectionId,menuModels.map(m=>m.id)]),
-      scope:loadedScope.current, models:menuModels, disabled, draft,
-      apply:values=>{
-        if (disabled || !api.current(loadedScope.current)) return
-        try {
-          const checked=validateValues(values,catalog)
-          if (!menuModels.some(m=>m.id===checked.model && m.catalog_available!==false)) throw fault('invalid_model')
-          setError('')
-          setDraft(checked)
-          setMessage('Проверьте параметры и сохраните выбор.')
-        } catch {setError('Параметры недоступны. Проверьте избранные модели и доступные форматы.')}
-      }
-    }))
-    controls.push(h('div', { key: 'price', style: { display: 'flex', flexDirection: 'column', gap: 4 } },
-      h('strong', { role: 'status' }, previewLoading || !currentPreview ? 'Рассчитываем цену выбранных параметров…'
-        : `${estimateLabel(currentPreview.price_preview)}${currentPreview.price_preview ? ` за запрос · ${draft.num_images} ${Number(draft.num_images) === 1 ? 'картинка' : 'картинки'}` : ''}`),
-      h('span', { style: { color: 'var(--ui-text-secondary)', fontSize: 11 } }, 'Предварительная оценка выбранных параметров; точная проверка — перед запуском. Для «Авто» пока используется минимальный размер.'),
-      currentPreview?.price_preview?.note ? h('span', { style: { color: 'var(--ui-text-secondary)', fontSize: 11 } }, russianLabel(currentPreview.price_preview.note)) : null))
-    controls.push(h('div', { key: 'fields', style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 12 } },
-      h(Choice, { label: 'Модель', value: selectors.family, disabled,
-        onChange: value => { const id = chooseModel(menuModels, draft.model, value); if (id) change('model', id) },
-        options: selectors.families }),
-      selectors.versions.length > 1 || selectedModel?.version ? h(Choice, {
-        label: 'Версия', value: selectors.version, disabled,
-        onChange: value => { const id = chooseModel(menuModels, draft.model, selectors.family, value); if (id) change('model', id) },
-        options: selectors.versions }) : null,
-      selectors.variants.length > 1 ? h(Choice, { label: 'Вариант', value: draft.model, disabled,
-        onChange: value => change('model', value), options: selectors.variants }) : null,
-      h(Choice, { label: 'Качество', value: draft.quality, disabled, onChange: value => change('quality', value),
-        options: qualityChoices(selectedModel, draft.quality) }),
-      h('div', { style: { display: 'flex', flexDirection: 'column', gap: 5 } },
-        h(Choice, { label: 'Разрешение', value: draft.resolution, disabled,
-          onChange: value => change('resolution', value === 'auto' || value === 'max' ? value : Number(value)),
-          options: availableResolutions(draft, catalog).map(value => ({ value, label: resolutionLabel({ ...draft, resolution: value }, catalog) })) }),
-        h('span', { style: { color: 'var(--ui-text-tertiary)', fontSize: 11 } },
-          draft.resolution === 'auto'
-            ? 'Авто: размер берётся из явного запроса. Без указанного размера — минимум выбранной модели. Неподдерживаемый размер не уменьшается автоматически.'
-            : draft.resolution === 'max'
-              ? 'Максимум поддерживаемого диапазона плагина. Запрос 8K не уменьшается автоматически.'
-              : selectedModel?.resolution_kind === 'pixel_area_tier'
-                ? 'Уровень задаёт площадь изображения. Точный размер определяет модель; длинная сторона может быть больше выбранного уровня.'
-                : 'Показан размер выбранного варианта в пикселях.'),
-        selectedModel?.size_note ? h('span', { style: { color: 'var(--ui-text-tertiary)', fontSize: 11 } }, russianLabel(selectedModel.size_note)) : null
-      ),
-      h(Choice, { label: 'Пропорции', value: draft.aspect_ratio, disabled, onChange: value => change('aspect_ratio', value),
-        options: ratioChoices.map(item => ({ value: item.value, label: item.label })) }),
-      h('div', { style: { display: 'flex', flexDirection: 'column', gap: 5 } },
-        h(Choice, { label: 'Картинок за один запрос', value: draft.num_images, disabled, onChange: value => change('num_images', Number(value)),
-          options: countChoices.map(value => ({ value, label: `${value} ${value === 1 ? 'картинка' : 'картинки'}` })) }),
-        h('span', { style: { color: 'var(--ui-text-tertiary)', fontSize: 11 } }, 'Отдельные варианты одной задачи. Стоимость зависит от числа картинок.')
-      ),
-      h(Choice, { label: 'Формат', value: draft.output_format, disabled, onChange: value => change('output_format', value),
-        options: formatChoices.map(value => ({ value, label: value === 'webp' ? 'WebP' : value.toUpperCase() })) }),
-      h('label', { style: { display: 'flex', flexDirection: 'column', gap: 5 } },
-        h('span', { style: { color: 'var(--ui-text-secondary)', fontSize: 12 } }, 'Порог оценки за запрос, $'),
-        h(Input, { type: 'number', min: 0.001, max: 10, step: 0.001, value: draft.max_estimate_usd ?? '', disabled,
-          'aria-label': 'Порог оценки за запрос, $', onChange: event => change('max_estimate_usd', event.target.value) }))
-    ))
-    controls.push(h('div', { key: 'actions', style: { display: 'flex', flexWrap: 'wrap', gap: 8 } },
-      h(Button, { type: 'button', size: 'sm', disabled: disabled || !completeCapabilities || !dirty, onClick: () => act('set', 'chat') }, pending ? 'Сохранение…' : 'Сохранить только этот чат'),
-      h(Button, { type: 'button', size: 'sm', variant: 'outline', disabled, onClick: () => act('reset') }, 'Сбросить к общим'),
-      h(Button, { type: 'button', size: 'sm', variant: 'outline', disabled: disabled || !completeCapabilities || equalSettings(draft, snapshot.defaults), onClick: () => act('set', 'defaults') }, 'Сохранить как общие')
-    ))
+    controls.push(h('div',{key:'tiers',style:{display:'grid',gridTemplateColumns:'repeat(3,minmax(0,1fr))',gap:6}},
+      ...Object.entries(tierNames).map(([id,label])=>{
+        const chosen=active && snapshot.stack===id
+        return h('button',{key:id,type:'button','aria-pressed':chosen,disabled:disabled||chosen,
+          onClick:()=>act('stack',id),style:{background:chosen?'#225edb':'var(--ui-bg-secondary, #edf1f8)',
+            color:chosen?'white':'var(--ui-text-primary)',border:'1px solid var(--ui-stroke-secondary)',
+            borderRadius:9,padding:'11px 2px',fontWeight:600,cursor:chosen?'default':'pointer'}},label)
+      })))
+    controls.push(h('small',{key:'note'},active
+      ? (snapshot.stack?'Hermes подберёт модель по задаче.':'Сохранены прежние параметры. Выберите набор для автоподбора.')
+      : 'Выберите набор, чтобы подключить FAL к этому чату.'))
+    if (active) {
+      if(scopeReady && expanded) controls.push(h(Studio,{key:JSON.stringify([sessionId,profile,connection,activationEpoch]),scope:loadedScope.current,disabled}))
+      controls.push(h(Button,{key:'off',type:'button',size:'sm',variant:'text',disabled,onClick:()=>act('source','chat')},'Отключить FAL в этом чате'))
     controls.push(h('div', { key: 'consent', style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8, color: 'var(--ui-text-secondary)', fontSize: 12 } },
       h('span', {}, snapshot.consent === 'granted' ? 'Разрешение для этого чата получено.' : 'Перед запуском потребуется подтверждение расходов.'),
       snapshot.consent === 'granted' ? h(Button, { type: 'button', size: 'sm', variant: 'text', disabled, onClick: () => act('revoke') }, 'Отозвать разрешение') : null
@@ -932,12 +781,9 @@ function FalPanel() {
   }
   return h(FalPopover, { active, open: expanded && !!sessionId, onOpenChange: setExpanded, disabled: !sessionId, title },
     expanded && sessionId ? h(React.Fragment, {},
-      active ? h('div', { style: { color: 'var(--ui-text-secondary)' } }, 'Настройки активного чата. Фильтр безопасности FAL включён.') : null,
-      active && h('div', { style: { color: 'var(--ui-text-tertiary)', fontSize: 11 } }, 'В быстром меню — избранные семейства. Внутри семейства доступны все проверенные версии; недоступные показаны с пояснением.'),
       busy ? h('p', { role: 'status', style: { margin: 0, color: 'var(--ui-text-secondary)' } }, 'Чат отвечает. Параметры можно изменить после завершения.') : null,
       loading ? h('p', { role: 'status', style: { margin: 0 } }, 'Загружаем параметры…') : null,
       snapshot && snapshot.image_source === 'fal' && !snapshot.key_configured ? h('p', { role: 'status', style: { margin: 0, color: 'var(--ui-text-secondary)' } }, 'Добавьте ключ FAL в настройках, чтобы создавать изображения.') : null,
-      draft && snapshot && snapshot.image_source === 'fal' && !completeCapabilities ? h('p', { role: 'status', style: { margin: 0, color: 'var(--ui-text-secondary)' } }, 'Доступные размеры и количество для этой модели ещё не загружены. Обновите панель.') : null,
       ...controls,
       snapshot?.recovery_warning ? h('p', { role: 'alert', style: { margin: 0, color: 'var(--ui-text-primary)' } }, snapshot.recovery_warning) : null,
       error ? h('p', { role: 'alert', style: { margin: 0, color: 'var(--ui-text-primary)' } }, error) : null,
@@ -945,7 +791,7 @@ function FalPanel() {
       h('div', { style: { display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'center' } },
         h(Button, { type: 'button', size: 'sm', variant: 'text', onClick: openSettings }, 'Ключ и настройки'),
         h(Button, { type: 'button', size: 'sm', variant: 'text', disabled: loading || pending, onClick: () => setRefresh(value => value + 1) }, 'Обновить'),
-        dirty ? h('span', { style: { color: 'var(--ui-text-tertiary)' } }, 'Изменения ещё не сохранены.') : null
+        h(Button, {type:'button',size:'sm',variant:'text',onClick:()=>{setExpanded(false);host.navigate(pluginSettingsHref(PLUGIN))}},'Настроить наборы')
       )
     ) : null
   )
@@ -998,7 +844,7 @@ function FalSettingsPage() {
     void load()
     return () => { ticket.current += 1; billingTicket.current += 1; loadedScope.current = null }
   }, [profile, connection, gateway, epoch])
-  const save = async () => {
+  const save = async (groups=null) => {
     const scope = loadedScope.current
     if (lock.current || !snapshot || !catalogApi.current(scope)) return
     const ownTicket = ++ticket.current
@@ -1007,11 +853,11 @@ function FalSettingsPage() {
     setError('')
     setMessage('')
     try {
-      const result = await catalogApi.save(scope, enabledIds, snapshot.models, snapshot.enabled_ids)
+      const result = groups ? await catalogApi.stacks(scope,groups,snapshot.stacks) : await catalogApi.save(scope, enabledIds, snapshot.models, snapshot.enabled_ids)
       if (ownTicket !== ticket.current || !catalogApi.current(scope)) return
       setSnapshot(result)
       setEnabledIds([...result.enabled_ids])
-      setMessage('Список моделей для быстрого меню сохранён. Обновите панель FAL в чате, чтобы увидеть изменения.')
+      setMessage(groups?'Наборы сохранены.':'Избранное сохранено.')
     } catch (problem) {
       if (ownTicket === ticket.current && catalogApi.current(scope) && problem?.code !== 'stale') setError(friendlyError(problem, true))
     } finally {
@@ -1044,7 +890,8 @@ function FalSettingsPage() {
   return h('section', { 'aria-label': 'Настройки FAL', style: { maxWidth: 960, margin: '0 auto', padding: 20, display: 'flex', flexDirection: 'column', gap: 16 } },
     h('h2', { style: { margin: 0 } }, 'FAL — изображения'),
     h('p', { style: { margin: 0, color: 'var(--ui-text-secondary)' } },
-      'В новых чатах FAL выключен. Серая кнопка FAL означает автоматический выбор генератора, синяя — выбранную модель FAL. Избранное не включает FAL в чатах. Отметьте хотя бы одну модель семейства для быстрого меню чата; внутри семейства будут показаны все проверенные версии. Непроверенные варианты недоступны для запуска.'),
+      'Выберите состав наборов для этого профиля. В чате достаточно нажать название набора и описать задачу. Избранное в каталоге хранится отдельно.'),
+    ready && snapshot?.stacks && h(StackEditor,{key:JSON.stringify([profile,connection,epoch,snapshot.stacks]),snapshot,disabled:pending||dirty,onSave:save}),
     h('div', { style: { display: 'flex', flexDirection: 'column', gap: 8, padding: 14, border: '1px solid var(--ui-stroke-secondary)', borderRadius: 8 } },
       h('strong', {}, 'Ключ для проверки цен'),
       h('span', { role: 'status', style: { color: 'var(--ui-text-secondary)', fontSize: 12 } }, !snapshot ? 'Проверяем настройку…'
@@ -1059,7 +906,7 @@ function FalSettingsPage() {
       h(Button, { type: 'button', size: 'sm', variant: 'outline', onClick: () => host.navigate(nativeSettingsHref(catalogApi.capture().profile)),
         style: { alignSelf: 'flex-start' } }, 'Настроить ключи FAL')),
     h('div', { style: { display: 'flex', flexWrap: 'wrap', gap: 8 } },
-      h(Button, { type: 'button', size: 'sm', onClick: save, disabled: pending || !ready || !dirty }, 'Сохранить быстрый список'),
+      h(Button, { type: 'button', size: 'sm', onClick: ()=>save(), disabled: pending || !ready || !dirty }, 'Сохранить избранное'),
       h(Button, { type: 'button', size: 'sm', variant: 'outline', disabled: pending, onClick: () => { if (!lock.current) void load(true) } }, 'Обновить каталог'),
       h(Button, { type: 'button', size: 'sm', variant: 'outline', onClick: () => host.navigate(nativeSettingsHref(catalogApi.capture().profile)) }, 'Ключ и общие параметры')),
     pending ? h('p', { role: 'status', style: { margin: 0 } }, 'Загружаем настройки…') : null,
@@ -1070,7 +917,7 @@ function FalSettingsPage() {
     h('div', { style: { display: 'flex', flexDirection: 'column', gap: 10 } },
       ...(snapshot?.models || []).map(model => h('label', { key: model.id, style: { display: 'flex', alignItems: 'flex-start', gap: 12, padding: 14, border: '1px solid var(--ui-stroke-secondary)', borderRadius: 8 } },
         h('input', { type: 'checkbox', checked: enabled.has(model.id), disabled: pending || !ready || (model.supported !== true && !enabled.has(model.id)),
-          'aria-label': `Показывать ${model.display || model.id} в быстром меню`,
+          'aria-label': `Добавить ${model.display || model.id} в избранное`,
           onChange: event => {
             const checked = event.target.checked
             if (pending || lock.current || !catalogApi.current(loadedScope.current) ||
@@ -1087,7 +934,7 @@ function FalSettingsPage() {
             h('span', { style: { fontSize: 12, color: 'var(--ui-text-secondary)' } }, priceLabel(model.prices))) : null,
           h('span', { style: { fontSize: 12, color: 'var(--ui-text-secondary)' } }, 'Оценка: зависит от качества, размера и числа картинок. Перед запуском потребуется подтверждение расходов.'),
           model.supported !== true ? h('span', { style: { fontSize: 12, color: 'var(--ui-text-secondary)' } }, model.reason ? russianLabel(model.reason) : 'Поддержка этой модели ещё не проверена.') : null,
-          model.supported !== true && enabled.has(model.id) ? h('span', { style: { fontSize: 12, color: 'var(--ui-text-secondary)' } }, 'Выбрана ранее. Можно убрать из быстрого меню; запуск пока недоступен.') : null)))),
+          model.supported !== true && enabled.has(model.id) ? h('span', { style: { fontSize: 12, color: 'var(--ui-text-secondary)' } }, 'Выбрана ранее. Можно убрать из избранного; запуск пока недоступен.') : null)))),
     snapshot && !snapshot.models.length ? h('p', {}, 'Каталог пока пуст. Обновите его или проверьте подключение в общих настройках.') : null)
 }
 

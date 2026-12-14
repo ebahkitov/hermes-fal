@@ -177,7 +177,7 @@ test('settings controls preserve an unavailable favorite when another is checked
   const render = () => { stateIndex = 0; refIndex = 0; return api.FalSettingsPage() }
   const allNodes = node => !node || typeof node !== 'object' ? [] : [node, ...(node.props?.children || []).flat(Infinity).flatMap(allNodes)]
   const input = (tree, name) => allNodes(tree).find(node => node.type === 'input' && node.props['aria-label'].includes(name))
-  const save = tree => allNodes(tree).find(node => node.type === sandbox.Button && node.props.children[0] === 'Сохранить быстрый список')
+  const save = tree => allNodes(tree).find(node => node.type === sandbox.Button && node.props.children[0] === 'Сохранить избранное')
   try {
     render(); mounted = true
     for (const effect of effects) effect()
@@ -682,28 +682,32 @@ test('composer persists opt-in, respects busy state and clears stale blue on cha
     if (method.endsWith('settings.set')) {
       assert.equal(params.scope,'chat')
       assert.equal(params.session_id,'chat-a')
-      mode=params.image_source
+      if(params.stack) assert.equal(params.stack,'economy')
+      mode=params.stack?'fal':params.image_source
     }
     return {...snapshot('chat-a'), image_source:mode}
   }
   vm.runInNewContext(transformed,local)
   const render = () => { i=0;j=0;return local.testApi.FalPanel().props }
-  const source = p => p.children[0].props.children.flat(Infinity).find(x=>x?.props?.key==='source').props
+  const control = (p,key) => p.children[0].props.children.flat(Infinity).find(x=>x?.props?.key===key)?.props
+  const source = p => control(p,'tiers').children[0].props
   const first=render()
   mounted=true
   effects.forEach(cb=>cb())
   await new Promise(resolve=>setImmediate(resolve))
   first.onOpenChange(true)
   assert.equal(render().active,false)
-  assert.equal(source(render()).value,'chat')
-  await source(render()).onChange('fal')
+  assert.equal(source(render())['aria-pressed'],false)
+  assert.equal(control(render(),'source'),undefined)
+  assert.equal(control(render(),'fields'),undefined)
+  await source(render()).onClick()
   assert.equal(render().active,true)
   fixture.state.busy['chat-a']=true
   assert.equal(source(render()).disabled,true)
   fixture.state.busy['chat-a']=false
-  await source(render()).onChange('chat')
+  await control(render(),'off').onClick()
   assert.equal(render().active,false)
-  await source(render()).onChange('fal')
+  await source(render()).onClick()
   fixture.state.session='chat-b'
   assert.equal(render().active,false)
 })

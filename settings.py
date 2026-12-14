@@ -24,6 +24,8 @@ class Preferences:
         directory.mkdir(parents=True, exist_ok=True)
         self.path = directory / 'preferences.sqlite3'
         with self.connect() as db:
+            db.execute('CREATE TABLE IF NOT EXISTS stacks (id INTEGER PRIMARY KEY, value TEXT NOT NULL)')
+            db.execute('CREATE TABLE IF NOT EXISTS chat_stack (session TEXT PRIMARY KEY, tier TEXT NOT NULL)')
             db.execute('CREATE TABLE IF NOT EXISTS chats (session TEXT PRIMARY KEY, settings TEXT NOT NULL)')
             db.execute('CREATE TABLE IF NOT EXISTS defaults_recovery (singleton INTEGER PRIMARY KEY CHECK(singleton=1), settings TEXT NOT NULL)')
 
@@ -84,6 +86,55 @@ class Preferences:
         self._clear_recovery()
 
 
+    def sets(self):
+        from .catalog import PHOTO_SETS
+        from .specialists import SPECIAL
+        with self.connect() as db:
+            row = db.execute('SELECT value FROM stacks WHERE id=1').fetchone()
+        if row:
+            return json.loads(row[0])
+        groups = {k:list(v) for k,v in PHOTO_SETS.items()}
+        groups['pro'].extend(SPECIAL.values())
+        return groups
+
+    def save_sets(self, groups, previous):
+        from .catalog import PHOTO_SETS, MODEL_BY_ID
+        from .specialists import SPECIAL
+        if not isinstance(groups,dict) or set(groups)!=set(PHOTO_SETS):
+            raise ValueError('invalid_sets')
+        for ids in groups.values():
+            if (not isinstance(ids,list) or not all(isinstance(i,str) and
+                    (i in MODEL_BY_ID or i in SPECIAL.values()) for i in ids)
+                    or len(ids)!=len(set(ids)) or not any(i in MODEL_BY_ID for i in ids)):
+                raise ValueError('invalid_set_models')
+        with self.connect() as db:
+            db.execute('BEGIN IMMEDIATE')
+            if self.sets()!=previous:
+                raise ValueError('sets_changed_reload')
+            db.execute('INSERT OR REPLACE INTO stacks VALUES (1,?)',(json.dumps(groups),))
+
+    def choose_set(self, sid, tier):
+        from .catalog import PHOTO_SETS
+        if not isinstance(tier,str) or tier not in PHOTO_SETS:
+            raise ValueError('invalid_tier')
+        sid=canonical_session(sid)
+        self.journal.revoke_consent(sid)
+        with self.connect() as db:
+            db.execute('INSERT OR REPLACE INTO chat_stack VALUES (?,?)',(sid,tier))
+
+    def stack(self,sid):
+        from .catalog import MODEL_BY_ID, PHOTO_CAPS
+        saved=self.effective(sid)
+        with self.connect() as db:
+            row=db.execute('SELECT tier FROM chat_stack WHERE session=?',(canonical_session(sid),)).fetchone()
+        if not row:
+            return saved,None,None
+        tier=row[0]
+        ids=self.sets()[tier]
+        primary=next(i for i in ids if i in MODEL_BY_ID)
+        return normalize_settings(dict(model=primary,max_estimate_usd=min(
+            saved['max_estimate_usd'],PHOTO_CAPS[tier]))),tier,ids
+
     def effective(self, session_id):
         sid = canonical_session(session_id)
         with self.connect() as db:
@@ -94,7 +145,7 @@ class Preferences:
         sid = canonical_session(session_id)
         return {'settings': self.effective(sid), 'defaults': self.defaults(),
                 'catalog': model_catalog(), 'key_configured': bool(self.key_available()),
-                'session_id': session_id, 'version': '1.2.0',
+                'session_id': session_id, 'version': '1.3.0',
                 'recovery_warning': ('Общие настройки восстановлены из безопасного снимка. Повторите сохранение общих настроек.'
                                      if self._recovery_defaults() is not None else None),
                 'consent': 'granted' if self.journal.consent_status(sid) else 'required'}

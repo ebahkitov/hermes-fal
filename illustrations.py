@@ -65,10 +65,11 @@ def write_pdf(urls, folder, reader=fetch, pages=None):
     return dict(success=True,pdf=str(folder/name),pages=len(urls))
 
 
-def export(journal,sid,jobs,folder=None,reader=fetch,pages=None):
+def review(journal,sid,jobs):
     if not sid or not isinstance(jobs,list) or not 1<=len(jobs)<=48:
         return dict(success=False,error_type='invalid_pdf_selection')
     urls=[]
+    scenes=[]
     for job in jobs:
         record=journal.get(job) if isinstance(job,str) and len(job)<=128 else None
         if not record or record.get('session')!=sid or record.get('state')!='COMPLETED':
@@ -78,7 +79,21 @@ def export(journal,sid,jobs,folder=None,reader=fetch,pages=None):
         images=record.get('result',{}).get('images')
         if not images:
             return dict(success=False,error_type='pdf_static_images_only')
-        urls.extend(i.get('url') for i in images)
+        for image in images:
+            url=image.get('url') if isinstance(image,dict) else None
+            if len(urls)>=48 or not isinstance(url,str) or not media_url(url):
+                return dict(success=False,error_type='invalid_review_image')
+            urls.append(url)
+            scenes.append(dict(page=len(urls),job_id=job,url=url))
+    return dict(success=True,scenes=scenes,visually_checked=False,
+                instruction='Use vision_analyze to compare character, style, text and scene to the brief. Identify unchecked pages. No automatic paid corrections.')
+
+
+def export(journal,sid,jobs,folder=None,reader=fetch,pages=None):
+    inspection=review(journal,sid,jobs)
+    if not inspection['success']:
+        return inspection
+    urls=[scene['url'] for scene in inspection['scenes']]
     try:
         return write_pdf(urls,folder or Path.home()/'Downloads'/'FAL Studio',reader,pages)
     except Exception:

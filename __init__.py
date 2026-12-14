@@ -85,7 +85,7 @@ class FalSafeProvider(ImageGenProvider):
             return failure('fal_disabled_for_chat',inference_submitted=False)
         if kwargs.get('reference_image_urls') or kwargs.get('image_url') or kwargs.get('upscale'):
             return failure('use_fal_safe_generate_with_saved_settings',inference_submitted=False)
-        settings=self.preferences().effective(session)
+        settings=self.preferences().stack(session)[0]
         if aspect_ratio and aspect_ratio!=settings['aspect_ratio']:
             return failure('chat_settings_mismatch',inference_submitted=False)
         from approval.context import _approval_tool_call_id
@@ -180,7 +180,7 @@ def register(ctx):
         session = chat_identity()
         if source(data_directory(),session)!='fal':
             return json.dumps(failure('fal_disabled_for_chat',inference_submitted=False))
-        settings = preferences().effective(session)
+        settings,group,members = preferences().stack(session)
         try:
             from approval.context import _approval_tool_call_id
             request_token = _approval_tool_call_id.get() or None
@@ -195,7 +195,7 @@ def register(ctx):
         from .catalog import MODEL_BY_ID
         from .native_photo import FIELDS, preferences as native_values, validate
         from .illustrations import attach
-        editing=bool(args.get('batch_images') or args.get('reference_images'))
+        editing=bool(args.get('character_reference') or args.get('batch_images') or args.get('reference_images'))
         endpoint=MODEL_BY_ID.get(settings['model'],{}).get('edit_endpoint') if editing else settings['model']
         from .specialists import SPECIAL, prepare as prepare_special
         operation=args.get('operation')
@@ -204,15 +204,26 @@ def register(ctx):
                     or set(args)-{'operation','prompt','native','reference_images','pdf','pages','media'}):
                 return json.dumps(failure('invalid_special_operation',inference_submitted=False))
             endpoint=SPECIAL[operation]
+            if members and endpoint not in members:
+                return json.dumps(failure('outside_chat_model_set',inference_submitted=False))
         saved_settings=settings
-        if 'model_id' in args:
-            from .routing import select
+        if 'character_reference' in args and (not args.get('series_prompts') or
+                not isinstance(args['character_reference'],str) or not args['character_reference'].strip()):
+            return json.dumps(failure('invalid_character_reference',inference_submitted=False))
+        if 'model_id' in args or (group and not operation):
+            from .routing import select, plan
             refs=args.get('reference_images',[])
             if operation or not isinstance(refs,list):
                 return json.dumps(failure('invalid_model_selection',inference_submitted=False))
             try:
-                settings=select(settings,args['model_id'],1 if args.get('batch_images') else len(refs),
-                                bool(args.get('mask_image')),bool(args.get('markup_image')),args.get('requested_resolution'))
+                count=1 if args.get('batch_images') or args.get('character_reference') else len(refs)
+                requirements=dict(references=count,mask=bool(args.get('mask_image')),markup=bool(args.get('markup_image')),
+                                  requested_resolution=args.get('requested_resolution'))
+                model=args.get('model_id') if 'model_id' in args else plan(settings,requirements,members,group)['recommended']
+                if model is None:
+                    raise ValueError('no_compatible_model_in_set')
+                settings=select(settings,model,count,requirements['mask'],requirements['markup'],
+                                requirements['requested_resolution'],members)
             except ValueError as exc:
                 return json.dumps(failure(str(exc),inference_submitted=False))
             endpoint=MODEL_BY_ID[settings['model']].get('edit_endpoint') if editing else settings['model']
@@ -234,7 +245,7 @@ def register(ctx):
             return json.dumps(failure('pdf_static_images_only',inference_submitted=False))
         if 'batch_images' in args or 'series_prompts' in args:
             from .batch import run_batch
-            keys = set(args) - {'model_id','prompt', 'media', 'requested_resolution','pdf','native','pages'}
+            keys = set(args) - {'character_reference','model_id','prompt', 'media', 'requested_resolution','pdf','native','pages'}
             if keys not in ({'batch_images'}, {'series_prompts'}):
                 return json.dumps(failure('ambiguous_batch', inference_submitted=False))
             photos = 'batch_images' in args
@@ -243,14 +254,19 @@ def register(ctx):
                     isinstance(v, str) and v.strip() for v in values):
                 return json.dumps(failure('invalid_batch', inference_submitted=False))
             try:
+                shared=None
+                if 'character_reference' in args:
+                    if photos:
+                        raise ValueError('invalid_batch_sources')
+                    shared=prepare_references([args['character_reference']],task_id=kwargs.get('task_id'))[0][0]
                 items = [(args['prompt'], prepare_references([v], task_id=kwargs.get('task_id'))[0][0])
-                         if photos else (args['prompt'] + '\n' + v, None) for v in values]
+                         if photos else (args['prompt'] + '\n' + v, shared) for v in values]
             except Exception:
                 return json.dumps(failure('invalid_batch_sources', inference_submitted=False))
             def active():
                 return (interactive_chat_allowed() and chat_identity() == session
                         and source(data_directory(), session) == 'fal'
-                        and preferences().effective(session) == saved_settings)
+                        and preferences().stack(session) == (saved_settings,group,members))
             result=run_batch(make_engine(session),items,settings,request_token,active,
                              args.get('requested_resolution'),native=custom)
             if pdf:
@@ -302,33 +318,36 @@ def register(ctx):
         from .illustrations import export
         from .catalog import MODEL_BY_ID
         sid=chat_identity()
+        if args.get('operation')=='review':
+            from .illustrations import review
+            return json.dumps(review(Journal(data_directory()),sid,args.get('jobs')),ensure_ascii=False)
         if args.get('operation')=='pdf':
             return json.dumps(export(Journal(data_directory()),sid,args.get('jobs'),pages=args.get('pages')),ensure_ascii=False)
         from .routing import plan, select
-        saved=preferences().effective(sid)
+        saved,group,members=preferences().stack(sid)
         if args.get('operation')=='plan':
-            return json.dumps(plan(saved,args),ensure_ascii=False)
+            return json.dumps(plan(saved,args,members,group),ensure_ascii=False)
         try:
-            model=select(saved,args.get('model_id',saved['model']))['model']
+            model=select(saved,args.get('model_id',saved['model']),members=members)['model']
         except ValueError as exc:
             return json.dumps(failure(str(exc),inference_submitted=False))
         row=MODEL_BY_ID[model]
         from .specialists import SPECIAL
-        return json.dumps(dict(outputs_per_request=preferences().effective(sid).get('num_images',1),
+        return json.dumps(dict(outputs_per_request=saved.get('num_images',1),
                                workflow={'series':'series_prompts: 2-12 scenes plus common prompt',
                                          'batch':'batch_images: 2-12 user attachments plus common prompt',
                                          'publication':'pages: one title and text per output. Reuse jobs for text revisions.',
                                          'layers':'Qwen: one image to separate layer images, not PSD',
                                          'upscale':'Topaz: one image to enlarged image'},
-                               specialists={name:FIELDS[e] for name,e in SPECIAL.items()},model=model,generation=FIELDS.get(model,{}),
+                               specialists={name:FIELDS[e] for name,e in SPECIAL.items() if not members or e in members},model=model,generation=FIELDS.get(model,{}),
                                editing=FIELDS.get(row.get('edit_endpoint')),mask=row.get('supports_mask',False),
                                max_references=row.get('max_reference_images',0),
                                markup=model.startswith('openai/gpt-image-2.6/')),ensure_ascii=False)
     ctx.register_tool(name='fal_safe_photo',toolset='fal_safe',handler=photo,
         description='Read active model controls or assemble one PDF from existing images without inference.',
-        schema={'name':'fal_safe_photo','description':'Use plan to find compatible models within the saved set. Use capabilities before native controls. For PDF pass ordered job IDs from this chat. No generation.',
+        schema={'name':'fal_safe_photo','description':'Use plan to find compatible models within the saved set. Use capabilities before native controls. For review or PDF pass ordered job IDs from this chat. Review returns images for vision_analyze, not a visual verdict. Replace only the rejected job ID to reassemble a PDF. No generation.',
                 'parameters':{'type':'object','additionalProperties':False,'required':['operation'],
-                              'properties':{'pages':pages_schema,'operation':{'type':'string','enum':['capabilities','pdf','plan']},
+                              'properties':{'pages':pages_schema,'operation':{'type':'string','enum':['capabilities','pdf','plan','review']},
                                             'model_id':{'type':'string','description':'Inspect controls for a model returned by plan.'},
                                             'references':{'type':'integer','minimum':0,'maximum':16,'description':'Input count per output. Use 1 for independent batch edits.'},
                                             'mask':{'type':'boolean'},'markup':{'type':'boolean'},
@@ -353,9 +372,10 @@ def register(ctx):
                     'batch_images': {'type':'array','minItems':2,'maxItems':12,
                         'items':{'type':'string','maxLength':4096},
                         'description':'Only for explicit batch edits. Apply prompt separately to each user attachment, one output each. No mask or other references.'},
+                    'character_reference':{'type':'string','description':'One explicit user attachment reused as a visual reference for every scene in series_prompts.'},
                     'series_prompts': {'type':'array','minItems':2,'maxItems':12,
                         'items':{'type':'string','maxLength':4000},
-                        'description':'Only for explicit illustration series. Separate subjects sharing prompt as the style. No references.'},
+                        'description':'Only for explicit illustration series. Separate subjects sharing prompt as the style. Optional shared character_reference.'},
                     'requested_resolution': {'type': 'integer', 'minimum': 512, 'maximum': 16384,
                         'description': 'Size ONLY when explicitly requested (8K=8192; Nano uses native pixel-area tiers). Never omit or shrink to fit settings. Unsupported sizes stop without payment.'},
                     'reference_images': {'type':'array','maxItems':16,'items':{'type':'string','maxLength':4096},
@@ -384,8 +404,9 @@ def register(ctx):
     ctx.register_rpc('studio', studio)
 
     def enrich(snapshot):
+        snapshot['stack']=preferences().stack(snapshot['session_id'])[1]
         snapshot['image_source']=source(data_directory(),snapshot['session_id'])
-        if snapshot['image_source']=='chat':
+        if snapshot['image_source']=='chat' or snapshot['stack']:
             snapshot['enabled_ids']=[]
             return snapshot
         try:
@@ -404,6 +425,13 @@ def register(ctx):
     def get_settings(params, *, session_id, **kwargs):
         return enrich(preferences().snapshot(session_id))
     def set_settings(params, *, session_id, **kwargs):
+        if 'stack' in params:
+            if params.get('scope')!='chat':
+                raise ValueError('invalid_scope')
+            pref=preferences()
+            pref.choose_set(session_id,params['stack'])
+            source(data_directory(),session_id,'fal')
+            return enrich(pref.snapshot(session_id))
         if 'image_source' in params:
             mode=params['image_source']
             if mode not in ('chat','fal') or params.get('scope')!='chat':raise ValueError('invalid_image_source')
@@ -441,15 +469,24 @@ def register(ctx):
     def billing_configured():
         try:return bool((get_secret('FAL_BILLING_KEY') or '').strip())
         except Exception:return False
+    def with_sets(result):
+        from .specialists import SPECIAL
+        result['stacks']=preferences().sets()
+        result['choices']=[dict(id=r['id'],label=r['display']) for r in MODEL_CATALOG]+[
+            dict(id=e,label=e,special=True) for e in SPECIAL.values()]
+        return result
     def get_catalog(params,**kwargs):
         result=catalog_service().snapshot(refresh=params.get('refresh') is True)
         result['billing_key_configured']=billing_configured()
-        return result
+        return with_sets(result)
     ctx.register_rpc('catalog.get',get_catalog)
     def set_catalog(params,**kwargs):
+        if 'stacks' in params:
+            preferences().save_sets(params['stacks'],params.get('previous'))
+            return get_catalog({})
         result=catalog_service().set_enabled(params.get('enabled_ids'))
         result['billing_key_configured']=billing_configured()
-        return result
+        return with_sets(result)
     ctx.register_rpc('catalog.set',set_catalog)
     def get_billing(params,*,session_id=None,**kwargs):
         from .billing import BillingClient

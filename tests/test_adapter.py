@@ -120,6 +120,39 @@ class AdapterTests(unittest.TestCase):
     def generation(self, args):
         return json.loads(self.ctx.tools['fal_safe_generate']['handler'](args))
 
+    def test_profile_stacks_and_character(self):
+        sid='chat-authoritative'
+        rpc=self.ctx.rpcs
+        catalog=rpc['catalog.get']({})
+        original=catalog['stacks']
+        groups=dict(original,economy=['fal-ai/flux/schnell','fal-ai/flux-2/klein/9b'])
+        rpc['catalog.set'](dict(stacks=groups,previous=original))
+        self.assertEqual(rpc['catalog.get']({})['stacks'],groups)
+        with self.assertRaises(ValueError):
+            rpc['catalog.set'](dict(stacks=original,previous=original))
+        for bad in ([],['fake'],['fal-ai/qwen-image-layered']):
+            with self.assertRaises(ValueError):
+                rpc['catalog.set'](dict(stacks=dict(groups,economy=bad),previous=groups))
+        rpc['settings.set'](dict(scope='chat',stack='economy'),session_id=sid)
+        self.assertEqual(rpc['settings.get']({},session_id=sid)['stack'],'economy')
+        self.assertIsNone(rpc['settings.get']({},session_id='other')['stack'])
+        for args in (dict(operation='layers'),dict(model_id='fal-ai/z-image/turbo')):
+            self.assertFalse(self.generation(dict(prompt='test',**args))['inference_submitted'])
+        import importlib
+        batch=importlib.import_module(self.adapter.__name__+'.batch')
+        with patch.object(self.adapter,'prepare_references',return_value=(['sample'],None)) as read, patch.object(
+                batch,'run_batch',return_value=dict(success=True)) as run:
+            result=self.generation(dict(prompt='fox',series_prompts=['day','night'],character_reference='photo'))
+            self.assertTrue(result['success'],result)
+            read.assert_called_once()
+            self.assertEqual(run.call_args.args[1],[('fox\nday','sample'),('fox\nnight','sample')])
+            self.assertEqual(run.call_args.args[2]['model'],'fal-ai/flux-2/klein/9b')
+            self.assertLessEqual(run.call_args.args[2]['max_estimate_usd'],.03)
+            active=run.call_args.args[4]
+            self.assertTrue(active())
+            rpc['catalog.set'](dict(stacks=original,previous=groups))
+            self.assertFalse(active())
+
     def test_one_call_edit_plan_and_limits(self):
         self.ctx.config.update(generation_model='fal-ai/flux/schnell',generation_max_estimate_usd=.01)
         self.adapter.source(self.adapter.data_directory(),'chat-authoritative','fal')
@@ -205,7 +238,7 @@ class AdapterTests(unittest.TestCase):
         self.assertEqual(entry['toolset'], 'fal_safe')
         self.assertEqual(entry['requires_env'], ['FAL_KEY'])
         schema = entry['schema']['parameters']
-        self.assertEqual(set(schema['properties']), {'prompt', 'requested_resolution','reference_images','mask_image','media','batch_images','series_prompts','pdf','markup_image','native','pages','operation','model_id'})
+        self.assertEqual(set(schema['properties']), {'prompt', 'requested_resolution','reference_images','mask_image','media','batch_images','series_prompts','pdf','markup_image','native','pages','operation','model_id','character_reference'})
         self.assertEqual(schema['required'], ['prompt'])
         self.assertIs(schema['additionalProperties'], False)
         self.assertEqual(schema['properties']['prompt']['maxLength'], 4000)
@@ -215,6 +248,7 @@ class AdapterTests(unittest.TestCase):
 
     def test_rpc_uses_authoritative_keyword_session_not_spoofed_params(self):
         preferences = Mock()
+        preferences.stack.return_value=({},None,None)
         for method in ('snapshot', 'set', 'reset', 'revoke'):
             getattr(preferences, method).return_value = {'session_id': 'authorized-chat'}
         params = {'session_id': 'spoofed-chat', 'scope': 'defaults', 'values': {'quality': 'high'}}
@@ -288,7 +322,7 @@ class AdapterTests(unittest.TestCase):
         self.adapter.source(self.adapter.data_directory(),'chat-authoritative','fal')
         preferences = Mock()
         saved = {'model': 'saved-model', 'quality': 'balanced', 'num_images': 2}
-        preferences.effective.return_value = saved
+        preferences.stack.return_value = (saved,None,None)
         engine = Mock()
         engine.generate.return_value = {'success': True, 'image': 'fixture-image'}
         with patch.object(self.adapter, 'Preferences', return_value=preferences), \
@@ -297,7 +331,7 @@ class AdapterTests(unittest.TestCase):
             result = self.generation({'prompt': 'fixture teapot', 'model': 'spoof-model',
                                       'session_id': 'spoof-chat', 'request_token': 'spoof-call',
                                       'settings': {'num_images': 4}})
-        preferences.effective.assert_called_once_with('chat-authoritative')
+        preferences.stack.assert_called_once_with('chat-authoritative')
         make_engine.assert_called_once_with('chat-authoritative')
         engine.generate.assert_called_once_with('fixture teapot', settings=saved,
                                                 request_token='native-tool-call-id', requested_resolution=None)

@@ -26,7 +26,7 @@ def guide(mode):
     if mode=='video':
         return {'context':'For this explicit short video request use fal_safe_generate with media=video and prompt only. Wan 580p 16:9, 81 frames. Clarify incompatible requests. No retries. Return the video URL.'}
     tool='chat_image_generate' if mode=='chat' else 'fal_safe_generate'
-    planning = ('Before editing, use fal_safe_photo operation plan with input count per output and mask/markup requirements. '
+    planning = ('For a series with one user-provided character image, pass character_reference and plan for one input. For quality review call fal_safe_photo review with ordered jobs, then vision_analyze. Before editing, use fal_safe_photo operation plan with input count per output and mask/markup requirements. '
                 'Prefer the saved model when compatible. If incompatible, explain the proposed compatible model and pass model_id for this call only. '
                 'Respect named models. Never substitute a named model or retry. For specialist operations use capabilities instead. '
                 'For publication or requested quality review use vision_analyze if available on the returned images. '

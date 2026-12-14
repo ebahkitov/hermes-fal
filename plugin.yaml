@@ -1,5 +1,5 @@
 name: fal-safe
-version: 1.2.0
+version: 1.3.0
 description: FAL Studio AI image tools, illustration series, batch edits, video and per-chat cost controls.
 author: ebahkitov
 license: MIT
@@ -19,7 +19,7 @@ provides_tools:
 config_schema:
   api_key: {type: secret, env: FAL_KEY, label: "API-ключ FAL", description: "Хранится в защищённом окружении этого агента. Не передаётся в чат или Git."}
   billing_api_key: {type: secret, env: FAL_BILLING_KEY, label: "API-ключ FAL Billing (необязательно)", description: "Отдельный ключ только для чтения фактических списаний. Введите вручную; ключ генерации остаётся отдельным."}
-  generation_model: {type: str, default: "fal-ai/flux/schnell", label: "Модель по умолчанию", description: "Выбирается в основной странице FAL; список версий и возможности загружаются из API."}
+  generation_model: {type: str, default: "fal-ai/flux/schnell", label: "Модель по умолчанию", description: "Для старых чатов без выбранного набора. Состав наборов меняется в разделе FAL — изображения."}
   generation_quality: {type: str, default: fast, choices: [fast, balanced, high], label: "Качество по умолчанию", description: "fast — быстро, balanced — сбалансированно, high — высокое"}
   generation_resolution: {type: str, default: auto, choices: [auto, "512", "768", "1024", "1152", "1536", "2048", "4096", "8192", max], label: "Разрешение по умолчанию", description: "Авто: запрошенный размер либо минимум выбранной модели. У Nano используются родные уровни площади, включая 8K у Nano Banana 3."}
   generation_aspect_ratio: {type: str, default: square, choices: [square, landscape, portrait, "4:3", "3:4", "16:9", "9:16", "21:9", "9:21"], label: "Пропорции по умолчанию", description: "square=1:1, landscape=3:2, portrait=2:3. Панель показывает размеры в пикселях."}
