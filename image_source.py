@@ -26,7 +26,12 @@ def guide(mode):
     if mode=='video':
         return {'context':'For this explicit short video request use fal_safe_generate with media=video and prompt only. Wan 580p 16:9, 81 frames. Clarify incompatible requests. No retries. Return the video URL.'}
     tool='chat_image_generate' if mode=='chat' else 'fal_safe_generate'
-    return {'context':f'For illustrated publications, stories, articles or picture books, use FAL when selected, write title and narrative copy per image in pages and deliver one composed PDF by default. Keep prose separate from artwork prompts. For existing jobs use fal_safe_photo without regeneration. Image creation request. Use only {tool} for the image. If deferred, use tool_search and tool_describe for {tool}, then tool_call with exactly one calls entry named {tool}. For standalone artwork only, include requested typography verbatim in the image prompt. Pass user-supplied reference attachments when applicable. Never use Python, SVG, HTML, shell, delegation or another model to create or typeset this image. If unavailable, explain and stop. No automatic retries.'}
+    planning = ('Before editing, use fal_safe_photo operation plan with input count per output and mask/markup requirements. '
+                'Prefer the saved model when compatible. If incompatible, explain the proposed compatible model and pass model_id for this call only. '
+                'Respect named models. Never substitute a named model or retry. For specialist operations use capabilities instead. '
+                'For publication or requested quality review use vision_analyze if available on the returned images. '
+                'Report any defects, ask before paid corrections. Never claim unperformed review. ') if mode=='fal' else ''
+    return {'context':planning+f'For illustrated publications, stories, articles or picture books, use FAL when selected, write title and narrative copy per image in pages and deliver one composed PDF by default. Keep prose separate from artwork prompts. For existing jobs use fal_safe_photo without regeneration. Image creation request. Use only {tool} for the image. If deferred, use tool_search and tool_describe for {tool}, then tool_call with one entry per call for the appropriate tool. For standalone artwork only, include requested typography verbatim in the image prompt. Pass user-supplied reference attachments when applicable. Never use Python, SVG, HTML, shell, delegation or another model to create or typeset this image. If unavailable, explain and stop. No automatic retries.'}
 
 def choose(lookup,providers,count=0,preferred=None):
     """Choose before submitting. Never retry through another provider."""

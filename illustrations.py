@@ -89,5 +89,5 @@ def attach(result,journal,sid,pages=None):
     if result.get('success'):
         jobs=[row['job_id'] for row in result.get('results',[result])]
         result['document']=export(journal,sid,jobs,pages=pages)
-        result['display_hint']='Keep image results. Return the PDF path if available. If PDF export fails, use fal_safe_pdf with existing job IDs only. Never regenerate.'
+        result['display_hint']='Keep image results. Return the PDF path if available. If PDF export fails, use fal_safe_photo operation pdf with existing job IDs only. Never regenerate.'
     return result

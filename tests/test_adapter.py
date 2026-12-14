@@ -120,6 +120,29 @@ class AdapterTests(unittest.TestCase):
     def generation(self, args):
         return json.loads(self.ctx.tools['fal_safe_generate']['handler'](args))
 
+    def test_one_call_edit_plan_and_limits(self):
+        self.ctx.config.update(generation_model='fal-ai/flux/schnell',generation_max_estimate_usd=.01)
+        self.adapter.source(self.adapter.data_directory(),'chat-authoritative','fal')
+        photo=self.ctx.tools['fal_safe_photo']['handler']
+        plan=json.loads(photo(dict(operation='plan',references=1)))
+        self.assertEqual(plan['recommended'],'fal-ai/flux-2/klein/9b')
+        self.assertFalse(plan['price_checked'])
+        for requirements in [dict(references=5),dict(references=1,mask=True),dict(references=True),
+                             dict(requested_resolution=8192)]:
+            self.assertFalse(json.loads(photo(dict(operation='plan',**requirements)))['success'])
+        engine=Mock()
+        engine.generate.return_value=dict(success=True)
+        with patch.object(self.adapter,'make_engine',return_value=engine), patch.object(
+                self.adapter,'prepare_references',return_value=(['ref'],None)):
+            refused=self.generation(dict(prompt='blue',model_id='google/nano-banana-3'))
+            self.assertFalse(refused['inference_submitted'])
+            engine.generate.assert_not_called()
+            self.generation(dict(prompt='blue',model_id=plan['recommended'],reference_images=['test']))
+        settings=engine.generate.call_args.kwargs['settings']
+        self.assertEqual(settings['model'],plan['recommended'])
+        self.assertEqual(settings['max_estimate_usd'],.01)
+        self.assertEqual(json.loads(photo(dict(operation='plan')))['recommended'],'fal-ai/flux/schnell')
+
     def test_batch_uses_separate_resolved_attachments(self):
         self.adapter.source(self.adapter.data_directory(),'chat-authoritative','fal')
         import importlib
@@ -182,7 +205,7 @@ class AdapterTests(unittest.TestCase):
         self.assertEqual(entry['toolset'], 'fal_safe')
         self.assertEqual(entry['requires_env'], ['FAL_KEY'])
         schema = entry['schema']['parameters']
-        self.assertEqual(set(schema['properties']), {'prompt', 'requested_resolution','reference_images','mask_image','media','batch_images','series_prompts','pdf','markup_image','native','pages','operation'})
+        self.assertEqual(set(schema['properties']), {'prompt', 'requested_resolution','reference_images','mask_image','media','batch_images','series_prompts','pdf','markup_image','native','pages','operation','model_id'})
         self.assertEqual(schema['required'], ['prompt'])
         self.assertIs(schema['additionalProperties'], False)
         self.assertEqual(schema['properties']['prompt']['maxLength'], 4000)

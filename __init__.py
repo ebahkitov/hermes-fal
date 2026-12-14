@@ -115,10 +115,13 @@ def register(ctx):
         video = isinstance(user_message, str) and re.search(
             r'(?i)^(?:пожалуйста[, ]+|please )?(?:создай|сгенерируй|сделай|generate|create|make)\s+(?:a |an |короткое |short )?(?:видео|ролик|video)\b',
             user_message.strip())
-        if not video and not image_request(user_message):return
+        edit = isinstance(user_message,str) and re.search(
+            r'(?i)^\s*(?:пожалуйста[, ]+|please )?(?:обработай|отредактируй|отретушируй|измени|edit|retouch)\b.{0,80}(?:фото|картин|изображ|сним|photo|image)',user_message[:500])
+        if not video and not edit and not image_request(user_message):return
         try:sid=chat_identity()
         except Exception:sid=session_id
         mode=source(data_directory(),sid)
+        if edit and mode!='fal' and not image_request(user_message):return
         if video:
             if mode != 'fal':
                 return {'context':'FAL video is off. Ask the user to enable FAL in this chat. No paid fallback.'}
@@ -201,6 +204,18 @@ def register(ctx):
                     or set(args)-{'operation','prompt','native','reference_images','pdf','pages','media'}):
                 return json.dumps(failure('invalid_special_operation',inference_submitted=False))
             endpoint=SPECIAL[operation]
+        saved_settings=settings
+        if 'model_id' in args:
+            from .routing import select
+            refs=args.get('reference_images',[])
+            if operation or not isinstance(refs,list):
+                return json.dumps(failure('invalid_model_selection',inference_submitted=False))
+            try:
+                settings=select(settings,args['model_id'],1 if args.get('batch_images') else len(refs),
+                                bool(args.get('mask_image')),bool(args.get('markup_image')),args.get('requested_resolution'))
+            except ValueError as exc:
+                return json.dumps(failure(str(exc),inference_submitted=False))
+            endpoint=MODEL_BY_ID[settings['model']].get('edit_endpoint') if editing else settings['model']
         selected=native_values(Journal(data_directory()),session,endpoint) if endpoint in FIELDS else {}
         try:
             custom=validate(endpoint,{**selected,**args.get('native',{})})
@@ -219,7 +234,7 @@ def register(ctx):
             return json.dumps(failure('pdf_static_images_only',inference_submitted=False))
         if 'batch_images' in args or 'series_prompts' in args:
             from .batch import run_batch
-            keys = set(args) - {'prompt', 'media', 'requested_resolution','pdf','native','pages'}
+            keys = set(args) - {'model_id','prompt', 'media', 'requested_resolution','pdf','native','pages'}
             if keys not in ({'batch_images'}, {'series_prompts'}):
                 return json.dumps(failure('ambiguous_batch', inference_submitted=False))
             photos = 'batch_images' in args
@@ -235,7 +250,7 @@ def register(ctx):
             def active():
                 return (interactive_chat_allowed() and chat_identity() == session
                         and source(data_directory(), session) == 'fal'
-                        and preferences().effective(session) == settings)
+                        and preferences().effective(session) == saved_settings)
             result=run_batch(make_engine(session),items,settings,request_token,active,
                              args.get('requested_resolution'),native=custom)
             if pdf:
@@ -289,7 +304,14 @@ def register(ctx):
         sid=chat_identity()
         if args.get('operation')=='pdf':
             return json.dumps(export(Journal(data_directory()),sid,args.get('jobs'),pages=args.get('pages')),ensure_ascii=False)
-        model=preferences().effective(sid)['model']
+        from .routing import plan, select
+        saved=preferences().effective(sid)
+        if args.get('operation')=='plan':
+            return json.dumps(plan(saved,args),ensure_ascii=False)
+        try:
+            model=select(saved,args.get('model_id',saved['model']))['model']
+        except ValueError as exc:
+            return json.dumps(failure(str(exc),inference_submitted=False))
         row=MODEL_BY_ID[model]
         from .specialists import SPECIAL
         return json.dumps(dict(outputs_per_request=preferences().effective(sid).get('num_images',1),
@@ -304,9 +326,13 @@ def register(ctx):
                                markup=model.startswith('openai/gpt-image-2.6/')),ensure_ascii=False)
     ctx.register_tool(name='fal_safe_photo',toolset='fal_safe',handler=photo,
         description='Read active model controls or assemble one PDF from existing images without inference.',
-        schema={'name':'fal_safe_photo','description':'Use capabilities before native controls. For PDF pass ordered job IDs from this chat. No generation.',
+        schema={'name':'fal_safe_photo','description':'Use plan to find compatible models within the saved set. Use capabilities before native controls. For PDF pass ordered job IDs from this chat. No generation.',
                 'parameters':{'type':'object','additionalProperties':False,'required':['operation'],
-                              'properties':{'pages':pages_schema,'operation':{'type':'string','enum':['capabilities','pdf']},
+                              'properties':{'pages':pages_schema,'operation':{'type':'string','enum':['capabilities','pdf','plan']},
+                                            'model_id':{'type':'string','description':'Inspect controls for a model returned by plan.'},
+                                            'references':{'type':'integer','minimum':0,'maximum':16,'description':'Input count per output. Use 1 for independent batch edits.'},
+                                            'mask':{'type':'boolean'},'markup':{'type':'boolean'},
+                                            'requested_resolution':{'type':'integer'},
                                             'jobs':{'type':'array','items':{'type':'string'},'maxItems':48}}}})
 
     ctx.register_tool(name='fal_safe_generate', toolset='fal_safe', handler=generate, requires_env=['FAL_KEY'],
@@ -317,6 +343,7 @@ def register(ctx):
                     'prompt': {'type': 'string', 'minLength': 1, 'maxLength': 4000},
                     'media': {'type':'string','enum':['image','video'],
                               'description':'Default image. Only for explicit text-to-video requests use video (Wan, 580p, 16:9, 81 frames, prompt only).'},
+                    'model_id': {'type':'string','description':'One request only. From fal_safe_photo plan, within current tier. Honor explicit user choice. Never retry with another model.'},
                     'native': {'type':'object','description':'Only explicit extra model controls from fal_safe_photo capabilities for the exact operation. Never set URLs or safety options.'},
                     'markup_image': {'type':'string','description':'Explicit transparent PNG annotation attachment for GPT Image 2.6 edits, without a mask.'},
                     'operation':{'type':'string','enum':list(SPECIAL),
