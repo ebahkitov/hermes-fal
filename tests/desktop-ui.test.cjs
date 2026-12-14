@@ -424,6 +424,8 @@ test('compact toolbar trigger opens a native portaled popover with bounded scrol
   const button = trigger.props.children[0]
   assert.equal(button.props.children[0], 'FAL')
   assert.equal(button.props.title, 'FAL · model · settings')
+  const noKey = api.FalPopover({active:true,title:'FAL · Эконом · Нет ключа'})
+  assert.equal(noKey.props.children[0].props.children[0].props.children[0], 'FAL !')
   assert.equal(button.props['aria-label'], 'Параметры изображений FAL')
   assert.equal(content.type, sandbox.PopoverContent)
   assert.equal(content.props.side, 'top')

@@ -107,53 +107,97 @@ def register(ctx):
         # Turn identifiers may be reused by independent chat sessions.
         return (session_id, turn_id or task_id or session_id)
 
-    def before(user_message='',session_id='',turn_id='',task_id='',**kw):
-        ident=turn_key(session_id, turn_id, task_id)
+    providers=OrderedDict()
+    bindings=OrderedDict()
+    image_names={'image_generate','image_gen','generate_image','image_generation','chat_image_generate','fal_safe_generate'}
+    def cache(mapping,key,value):
         with lock:
-            turns.pop(ident,None)
-        import re
-        video = isinstance(user_message, str) and re.search(
-            r'(?i)^(?:пожалуйста[, ]+|please )?(?:создай|сгенерируй|сделай|generate|create|make)\s+(?:a |an |короткое |short )?(?:видео|ролик|video)\b',
-            user_message.strip())
-        edit = isinstance(user_message,str) and re.search(
-            r'(?i)^\s*(?:пожалуйста[, ]+|please )?(?:обработай|отредактируй|отретушируй|измени|edit|retouch)\b.{0,80}(?:фото|картин|изображ|сним|photo|image)',user_message[:500])
-        if not video and not edit and not image_request(user_message):return
-        try:sid=chat_identity()
-        except Exception:sid=session_id
-        mode=source(data_directory(),sid)
-        if edit and mode!='fal' and not image_request(user_message):return
-        if video:
-            if mode != 'fal':
-                return {'context':'FAL video is off. Ask the user to enable FAL in this chat. No paid fallback.'}
-            mode='video'
-        with lock:
-            turns[ident]=mode
-            if len(turns)>512:turns.popitem(last=False)
+            mapping[key]=value
+            mapping.move_to_end(key)
+            if len(mapping)>512:
+                mapping.popitem(last=False)
+
+    def policy(mode):
+        if mode=='missing':
+            return {'context':'FAL is the only allowed image source. Stop now. Tell the user to open FAL → Ключ и настройки and add FAL_KEY in this profile. Do not request the key in chat, plan, retry or use other tools.'}
         return guide(mode)
 
+    def scope_id(session_id):
+        try:
+            sid=chat_identity()
+        except Exception:
+            return session_id
+        return session_id if session_id and sid=='default' else sid
+
+    def before(user_message='',session_id='',turn_id='',task_id='',**kw):
+        ident=turn_key(session_id,turn_id,task_id)
+        with lock:
+            turns.pop(ident,None)
+            providers.pop(ident,None)
+        import re
+        video=isinstance(user_message,str) and re.search(
+            r'(?i)^(?:пожалуйста[, ]+|please )?(?:создай|сгенерируй|сделай|generate|create|make)\s+(?:a |an |короткое |short )?(?:видео|ролик|video)\b',
+            user_message.strip())
+        if not video and not image_request(user_message):
+            return
+        mode=source(data_directory(),scope_id(session_id))
+        if video and mode=='chat':
+            return {'context':'FAL video is off. No paid fallback.'}
+        if mode=='fal':
+            mode=('video' if video else 'fal') if key_available() else 'missing'
+        cache(turns,ident,mode)
+        return policy(mode)
+
+    def allowed(mode):
+        if mode=='missing':
+            return set()
+        names={'clarify','vision_analyze','tool_search','tool_describe'}
+        if mode=='chat':
+            return names|{'chat_image_generate'}
+        return names|{'fal_safe_generate','fal_safe_status','fal_safe_photo'}
+
     def guard(tool_name='',session_id='',turn_id='',task_id='',**kw):
-        with lock:mode=turns.get(turn_key(session_id, turn_id, task_id))
-        if not mode:return
-        target='chat_image_generate' if mode=='chat' else 'fal_safe_generate'
-        if tool_name in (target,'clarify','vision_analyze','fal_safe_status','fal_safe_photo','tool_search','tool_describe'):return
-        if tool_name=='tool_call':
+        ident=turn_key(session_id,turn_id,task_id)
+        with lock:
+            mode=turns.get(ident)
+            provider=providers.get(ident)
+        name=tool_name
+        if name=='tool_call':
             args=kw.get('args') or {}
             calls=args.get('calls') if isinstance(args,dict) else None
-            if isinstance(calls,list) and len(calls)==1 and isinstance(calls[0],dict) and calls[0].get('name') in (target,'fal_safe_photo','fal_safe_status'):return
-        if tool_name:
-            return dict(action='block',message=guide(mode)['context'])
+            if isinstance(calls,list) and len(calls)==1 and isinstance(calls[0],dict):
+                name=calls[0].get('name')
+            elif mode or (isinstance(calls,list) and any(isinstance(c,dict) and c.get('name') in image_names for c in calls)):
+                return dict(action='block',message='Use one authorized image tool per call.')
+        if not mode and name not in image_names:
+            return
+        if not mode:
+            mode=source(data_directory(),scope_id(session_id))
+        if name not in allowed(mode):
+            return dict(action='block',message=policy(mode)['context'])
+        if name=='chat_image_generate' and kw.get('tool_call_id') and provider:
+            cache(bindings,(chat_identity(),kw['tool_call_id']),provider)
 
     def image_tools(request,session_id='',turn_id='',task_id='',**kw):
-        with lock:mode=turns.get(turn_key(session_id, turn_id, task_id))
-        if not mode or not isinstance(request.get('tools'),list):return
-        target='chat_image_generate' if mode=='chat' else 'fal_safe_generate'
-        allowed={target,'clarify','vision_analyze','fal_safe_status','fal_safe_photo'}
-        tools=[tool for tool in request['tools'] if isinstance(tool,dict) and
-               (tool.get('name') or (tool.get('function') or {}).get('name')) in allowed]
-        if not any((t.get('name') or (t.get('function') or {}).get('name'))==target for t in tools):
-            tools.extend(t for t in request['tools'] if isinstance(t,dict) and
-                (t.get('name') or (t.get('function') or {}).get('name')) in {'tool_search','tool_describe','tool_call'})
-        return {'request':dict(request,tools=tools),'source':'fal-safe','reason':'chat image source'}
+        ident=turn_key(session_id,turn_id,task_id)
+        cache(providers,ident,kw.get('provider'))
+        with lock:mode=turns.get(ident)
+        if not isinstance(request.get('tools'),list):return
+        def name(t):
+            return t.get('name') or (t.get('function') or {}).get('name') if isinstance(t,dict) else None
+        if not mode:
+            if not any(name(t) in image_names for t in request['tools']):return
+            current=source(data_directory(),scope_id(session_id))
+            keep=allowed(current)
+            tools=[t for t in request['tools'] if name(t) not in image_names or name(t) in keep]
+        else:
+            keep=allowed(mode)
+            tools=[t for t in request['tools'] if name(t) in keep or (keep and name(t)=='tool_call')]
+        result=dict(request,tools=tools)
+        if not tools:
+            result.pop('tool_choice',None)
+            result.pop('parallel_tool_calls',None)
+        return {'request':result,'source':'fal-safe','reason':'chat image source'}
     ctx.register_middleware('llm_request',image_tools)
     ctx.register_hook('pre_llm_call',before)
     ctx.register_hook('pre_tool_call',guard)
@@ -161,12 +205,15 @@ def register(ctx):
     def via_chat(args,**kw):
         if not interactive_chat_allowed() or source(data_directory(),chat_identity())!='chat':
             return json.dumps(failure('chat_image_mode_required',inference_submitted=False))
-        from agent.image_gen_registry import get_provider,list_providers,get_active_provider
+        from agent.image_gen_registry import get_provider
+        from approval.context import _approval_tool_call_id
+        with lock:
+            provider=bindings.pop((chat_identity(),_approval_tool_call_id.get()),None)
         try:
-            return json.dumps(native(args,get_provider,list_providers,getattr(get_active_provider(),'name',None)),ensure_ascii=False)
+            return json.dumps(native(args,get_provider,preferred=provider),ensure_ascii=False)
         except Exception:return json.dumps(failure('chat_image_unknown_do_not_retry'))
 
-    description='Create one image via the available Hermes image provider in chat mode. ChatGPT preferred. Include typography in the prompt. No FAL fallback. References must be explicit user image attachments.'
+    description='Create one image via the current conversation provider only while FAL is off. No substitution. Include typography in the prompt. No FAL fallback. References must be explicit user image attachments.'
     ctx.register_tool(name='chat_image_generate',toolset='fal_safe',handler=via_chat,description=description,
         schema={'name':'chat_image_generate','description':description,'parameters':{'type':'object','additionalProperties':False,
         'properties':{'prompt':{'type':'string'},'aspect_ratio':{'type':'string','enum':['square','portrait','landscape']},
@@ -298,7 +345,7 @@ def register(ctx):
                                                    requested_resolution=args.get('requested_resolution'), **extra)
         if result.get('error_type')=='estimate_http_413':
             result['display_hint']=('FAL rejected the price estimate before inference. Do not retry or remove references. '
-                                    'Ask for smaller JPEG attachments or suggest switching to ChatGPT in the FAL panel. '
+                                    'Ask for smaller JPEG attachments. '
                                     'Do not claim a verified billing outcome.')
         if result.get('success'):
             result['display_hint'] = 'Display only the generated images. Do not append request IDs, safety flags, dimensions or diagnostic captions unless asked. Do not claim a visual inspection you did not perform.'
@@ -324,6 +371,10 @@ def register(ctx):
         if args.get('operation')=='pdf':
             return json.dumps(export(Journal(data_directory()),sid,args.get('jobs'),pages=args.get('pages')),ensure_ascii=False)
         from .routing import plan, select
+        if args.get('operation')=='plan' and source(data_directory(),sid)!='fal':
+            return json.dumps(failure('fal_disabled_for_chat',inference_submitted=False))
+        if args.get('operation')=='plan' and not key_available():
+            return json.dumps(failure('missing_FAL_KEY',inference_submitted=False))
         saved,group,members=preferences().stack(sid)
         if args.get('operation')=='plan':
             return json.dumps(plan(saved,args,members,group),ensure_ascii=False)

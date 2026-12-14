@@ -463,7 +463,7 @@ function FalPopover({ active = false, open, onOpenChange, disabled, title, child
         style: { flexShrink: 0, minWidth: 36, height: 28, padding: '0 7px', fontWeight: 600, borderRadius: 7,
           color: active ? '#ffffff' : 'var(--ui-text-secondary, #71717a)',
           backgroundColor: active ? '#1d4ed8' : 'rgba(128,128,128,0.12)',
-          boxShadow: active ? '0 0 0 2px rgba(37,99,235,0.18)' : 'none' } }, 'FAL')),
+          boxShadow: active ? '0 0 0 2px rgba(37,99,235,0.18)' : 'none' } }, active && title?.includes('Нет ключа')?'FAL !':'FAL')),
     h(PopoverContent, { side: 'top', align: 'end', sideOffset: 12, collisionPadding: 16,
       'aria-label': 'Параметры изображений FAL',
       style: { width: 'min(540px, calc(100vw - 32px))', maxHeight: 'min(70dvh, var(--radix-popover-content-available-height))',
@@ -756,7 +756,7 @@ function FalPanel() {
   }
   const active = !!sessionId && scopeReady && !loading && snapshot?.image_source === 'fal'
   const title = !sessionId ? 'FAL · откройте чат' : loading ? 'FAL · загрузка параметров…'
-    : active ? 'FAL · '+(tierNames[snapshot.stack]||'Подключено') : 'FAL · Выбрать набор'
+    : active ? 'FAL · '+(tierNames[snapshot.stack]||'Подключено')+(snapshot.key_configured?'':' · Нет ключа') : 'FAL выключен · Только генератор чата'
   const controls = []
   if (draft && snapshot) {
     controls.push(h('div',{key:'tiers',style:{display:'grid',gridTemplateColumns:'repeat(3,minmax(0,1fr))',gap:6}},
@@ -769,7 +769,7 @@ function FalPanel() {
       })))
     controls.push(h('small',{key:'note'},active
       ? (snapshot.stack?'Hermes подберёт модель по задаче.':'Сохранены прежние параметры. Выберите набор для автоподбора.')
-      : 'Выберите набор, чтобы подключить FAL к этому чату.'))
+      : 'Сейчас используется только генератор чата. Выберите набор, чтобы включить FAL.'))
     if (active) {
       if(scopeReady && expanded) controls.push(h(Studio,{key:JSON.stringify([sessionId,profile,connection,activationEpoch]),scope:loadedScope.current,disabled}))
       controls.push(h(Button,{key:'off',type:'button',size:'sm',variant:'text',disabled,onClick:()=>act('source','chat')},'Отключить FAL в этом чате'))
@@ -783,7 +783,7 @@ function FalPanel() {
     expanded && sessionId ? h(React.Fragment, {},
       busy ? h('p', { role: 'status', style: { margin: 0, color: 'var(--ui-text-secondary)' } }, 'Чат отвечает. Параметры можно изменить после завершения.') : null,
       loading ? h('p', { role: 'status', style: { margin: 0 } }, 'Загружаем параметры…') : null,
-      snapshot && snapshot.image_source === 'fal' && !snapshot.key_configured ? h('p', { role: 'status', style: { margin: 0, color: 'var(--ui-text-secondary)' } }, 'Добавьте ключ FAL в настройках, чтобы создавать изображения.') : null,
+      snapshot && snapshot.image_source === 'fal' && !snapshot.key_configured ? h('p', { role: 'status', style: { margin: 0, color: 'var(--ui-text-secondary)' } }, 'FAL включён, но в этом профиле нет ключа. Откройте «Ключ и настройки». Другие генераторы не используются.') : null,
       ...controls,
       snapshot?.recovery_warning ? h('p', { role: 'alert', style: { margin: 0, color: 'var(--ui-text-primary)' } }, snapshot.recovery_warning) : null,
       error ? h('p', { role: 'alert', style: { margin: 0, color: 'var(--ui-text-primary)' } }, error) : null,

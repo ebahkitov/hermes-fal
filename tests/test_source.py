@@ -22,13 +22,15 @@ class TestSource(unittest.TestCase):
  def test_chat_no_fallback(self):
     get=Mock(return_value=None)
     self.assertFalse(native({'prompt':'one'},get)['success'])
+    get.assert_not_called()
+    self.assertFalse(native({'prompt':'one'},get,preferred='openai-codex')['success'])
     get.assert_called_once_with('openai-codex')
  def test_chat(self):
     p=Mock()
     p.name='openai-codex'
     p.capabilities.return_value={'modalities':['image','text'],'max_reference_images':2}
     p.generate.return_value={'success':True}
-    self.assertTrue(native({'prompt':'include Б','reference_images':['one']},lambda n:p)['success'])
+    self.assertTrue(native({'prompt':'include Б','reference_images':['one']},lambda n:p,preferred=p.name)['success'])
     p.generate.assert_called_once_with(prompt='include Б',aspect_ratio='square',reference_image_urls=['one'])
  def test_auto(self):
     def provider(name,limit=1):
@@ -42,16 +44,24 @@ class TestSource(unittest.TestCase):
     alt=provider('other',4)
     fal=provider('fal',8)
     safe=provider('fal-safe',8)
-    pool=lambda:[fal,safe,codex,alt]
-    get=lambda name:next((p for p in pool() if p.name==name),None)
-    self.assertTrue(native({'prompt':'test','reference_images':['a','b']},get,pool,'fal-safe')['success'])
-    alt.generate.assert_called_once()
+    get=Mock(side_effect={p.name:p for p in (codex,alt,fal,safe)}.get)
+    args={'prompt':'test','reference_images':['a','b']}
+    for name in ('fal-safe','fal',None):
+        self.assertFalse(native(args,get,preferred=name)['success'])
+    get.assert_not_called()
+    self.assertFalse(native(args,get,preferred='openai-codex')['success'])
+    get.assert_called_once_with('openai-codex')
+    alt.generate.assert_not_called()
     codex.generate.assert_not_called()
     fal.generate.assert_not_called()
     safe.generate.assert_not_called()
-    codex.is_available.return_value=False
     alt.generate.return_value={'success':False}
-    last=provider('last')
-    self.assertFalse(native({'prompt':'test'},get,lambda:[*pool(),last])['success'])
-    last.generate.assert_not_called()
-    self.assertFalse(native({'prompt':'test'},get,lambda:[fal,safe])['success'])
+    self.assertFalse(native(args,get,preferred='other')['success'])
+    alt.generate.assert_called_once()
+    codex.generate.assert_not_called()
+    self.assertFalse(native(args,lambda n:fal,preferred='other')['success'])
+
+ def test_edit_requests(self):
+    for text in ('ПОменяй лица местами на фотографиях','Убери фон','Отредактируй фото','Swap faces'):
+        self.assertTrue(image_request(text),text)
+    self.assertFalse(image_request('Проанализируй фото'))

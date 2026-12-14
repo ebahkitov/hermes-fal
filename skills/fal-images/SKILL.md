@@ -1,7 +1,7 @@
 ---
 name: fal-images
 description: Создание и редактирование изображений FAL с настройками текущего чата.
-version: 1.3.0
+version: 1.3.1
 platforms: [windows, linux, macos]
 metadata:
   hermes:
@@ -10,6 +10,10 @@ metadata:
 ---
 
 # FAL Images
+
+## Источник изображений
+
+При включённом FAL используй исключительно fal_safe_generate. При missing_FAL_KEY сразу сообщи про «Ключ и настройки» текущего профиля. При выключенном FAL используй только chat_image_generate текущего провайдера чата. Не переключай сервис, не повторяй запрос и не проси ключ в переписке.
 
 ## When to Use
 

@@ -190,6 +190,43 @@ class AdapterTests(unittest.TestCase):
             self.assertEqual(self.generation({'prompt':'mixed','batch_images':['a','b'],'mask_image':'m'})['error_type'],'ambiguous_batch')
             self.assertEqual(submit.call_count,1)
 
+    def test_route_with_real_handler(self):
+        params=dict(session_id='chat-authoritative',turn_id='t')
+        before=self.ctx.hooks['pre_llm_call']
+        guard=self.ctx.hooks['pre_tool_call']
+        route=self.ctx.middleware['llm_request']
+        req={'tools':[{'name':name} for name in ('image_generate','fal_safe_generate','fal_safe_photo','chat_image_generate','terminal')]}
+        provider=Mock()
+        provider.name='openai-codex'
+        provider.capabilities.return_value={'modalities':['image'],'max_reference_images':2}
+        provider.generate.return_value={'success':True}
+        registry=types.ModuleType('agent.image_gen_registry')
+        registry.get_provider=Mock(return_value=provider)
+        msg='Поменяй лица местами на фотографиях'
+        call=dict(tool_call_id='native-tool-call-id',**params)
+        with patch.dict(sys.modules,{'agent.image_gen_registry':registry}):
+            before(user_message=msg,**params)
+            self.assertEqual(route(req,provider=provider.name,**params)['request']['tools'],[{'name':'chat_image_generate'}])
+            self.assertEqual(guard(tool_name='fal_safe_generate',**call)['action'],'block')
+            self.assertIsNone(guard(tool_name='chat_image_generate',**call))
+            run=self.ctx.tools['chat_image_generate']['handler']
+            args=dict(prompt='swap',reference_images=['one','two'])
+            self.assertTrue(json.loads(run(args))['success'])
+            self.assertFalse(json.loads(run(args))['success'])
+            registry.get_provider.assert_called_once_with('openai-codex')
+            self.adapter.source(self.adapter.data_directory(),params['session_id'],'fal')
+            before(user_message=msg,**params)
+            self.assertFalse(json.loads(run(args))['success'])
+            for name in ('image_generate','chat_image_generate','terminal'):
+                self.assertEqual(guard(tool_name=name,**call)['action'],'block')
+                self.assertEqual(guard(tool_name='tool_call',args={'calls':[{'name':name}]},**call)['action'],'block')
+            self.secret.return_value=''
+            self.assertIn('FAL_KEY',before(user_message=msg,**params)['context'])
+            self.assertEqual(route(req,**params)['request']['tools'],[])
+            self.assertEqual(guard(tool_name='fal_safe_generate',**call)['action'],'block')
+            self.assertEqual(json.loads(self.ctx.tools['fal_safe_photo']['handler']({'operation':'plan'}))['error_type'],'missing_FAL_KEY')
+            provider.generate.assert_called_once()
+
     def test_video_routes_only_on_request(self):
         before = self.ctx.hooks['pre_llm_call']
         with patch.object(self.adapter, 'chat_identity', return_value='clip'):
@@ -213,8 +250,11 @@ class AdapterTests(unittest.TestCase):
             params = dict(session_id=sid, turn_id='1')
             self.assertIsNone(guard(tool_name=target, **params))
             self.assertEqual(route(request, **params)['request']['tools'], [{'name': target}])
-        before(user_message='Hello', session_id='chat-b', turn_id='1')
-        self.assertIsNone(route(request, session_id='chat-b', turn_id='1'))
+        with patch.object(self.adapter, 'chat_identity', return_value='chat-b'):
+            before(user_message='Hello', session_id='chat-b', turn_id='1')
+            self.assertEqual(route(request,session_id='chat-b',turn_id='1')['request']['tools'],[{'name':'fal_safe_generate'}])
+            self.assertIsNone(route({'tools':[{'name':'terminal'}]},session_id='chat-b',turn_id='1'))
+            self.assertIsNone(guard(tool_name='terminal',session_id='chat-b',turn_id='1'))
         self.assertEqual(guard(tool_name='fal_safe_generate', session_id='chat-a', turn_id='1')['action'], 'block')
 
     def test_native_registration_and_bounded_request_schema(self):
