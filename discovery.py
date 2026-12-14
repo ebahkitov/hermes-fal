@@ -226,6 +226,27 @@ class Discovery:
             seen.add(cursor)
         raise DiscoveryError('catalog_page_limit')
 
+    def rates(self, ids, key):
+        prices, price_error = {}, None
+        for start in range(0, len(ids), 50):
+            try:
+                page = self.fetch('models/pricing', {'endpoint_id': ids[start:start + 50]}, key)
+                if not isinstance(page.get('prices'), list):
+                    raise DiscoveryError('invalid_pricing_shape')
+                for item in page['prices']:
+                    if not isinstance(item, dict) or item.get('endpoint_id') not in ids[start:start + 50]:
+                        continue
+                    amount, unit, currency = item.get('unit_price'), item.get('unit'), item.get('currency')
+                    if (type(amount) not in (int, float) or not math.isfinite(amount) or amount < 0
+                            or not isinstance(unit, str) or not unit.strip()
+                            or not isinstance(currency, str) or re.fullmatch(r'[A-Z]{3}', currency) is None):
+                        continue
+                    prices.setdefault(item['endpoint_id'], []).append({'unit_price': amount, 'unit': unit,
+                                                                      'currency': currency})
+            except DiscoveryError as error:
+                price_error = str(error)
+        return prices, price_error
+
     def _refresh(self, key):
         with ThreadPoolExecutor(max_workers=4) as executor:
             pages = list(executor.map(lambda query: self._pages(query, key), QUERIES))
@@ -265,24 +286,7 @@ class Discovery:
                 models.append({**info, **hierarchy(model_id), 'generate_endpoint': model_id,
                                'edit_endpoint': edit})
         ids = sorted({endpoint for row in models for endpoint in (row['id'], row['edit_endpoint']) if endpoint})
-        prices, price_error = {}, None
-        for start in range(0, len(ids), 50):
-            try:
-                page = self.fetch('models/pricing', {'endpoint_id': ids[start:start + 50]}, key)
-                if not isinstance(page.get('prices'), list):
-                    raise DiscoveryError('invalid_pricing_shape')
-                for item in page['prices']:
-                    if not isinstance(item, dict) or item.get('endpoint_id') not in ids:
-                        continue
-                    amount, unit, currency = item.get('unit_price'), item.get('unit'), item.get('currency')
-                    if (type(amount) not in (int, float) or not math.isfinite(amount) or amount < 0
-                            or not isinstance(unit, str) or not unit.strip()
-                            or not isinstance(currency, str) or re.fullmatch(r'[A-Z]{3}', currency) is None):
-                        continue
-                    prices.setdefault(item['endpoint_id'], []).append({'unit_price': amount, 'unit': unit,
-                                                                      'currency': currency})
-            except DiscoveryError as error:
-                price_error = str(error)
+        prices, price_error = self.rates(ids, key)
         for row in models:
             row['prices'] = prices.get(row['id'])
             row['edit_prices'] = prices.get(row['edit_endpoint'])

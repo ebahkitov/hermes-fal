@@ -185,6 +185,25 @@ class AdapterTests(unittest.TestCase):
         state=rpc['settings.set'](dict(scope='chat',stack='economy'),session_id=sid)
         self.assertEqual(state['effective_limit'],.035)
 
+    def test_stack_rates(self):
+        service=self.adapter.Discovery(self.adapter.data_directory(),lambda:'')
+        call=self.ctx.rpcs['catalog.get']
+        with patch.object(self.adapter,'catalog_service',return_value=service):
+            service.keygetter=lambda:''
+            service.fetch=Mock()
+            self.assertTrue(call({'rates_only':True})['missing_key'])
+            service.fetch.assert_not_called()
+            service.keygetter=lambda:'fixture'
+            model='fal-ai/flux-2/klein/9b'
+            service.fetch.return_value={'prices':[dict(endpoint_id=k,unit_price=v,unit='megapixels',currency='USD')
+                for k,v in [(model,0),(model+'/edit',.04),('unexpected',42),('fal-ai/flux/schnell',-1)]]}
+            result=call({'rates_only':True,'endpoint_id':'unexpected'})
+            self.assertEqual(result['edits'][model],model+'/edit')
+            self.assertEqual(set(result['rates']),{model,model+'/edit'})
+            self.assertEqual(result['rates'][model][0]['unit_price'],0)
+            self.assertEqual(service.fetch.call_args.args[0],'models/pricing')
+            self.assertNotIn('unexpected',service.fetch.call_args.args[1]['endpoint_id'])
+
     def test_profile_stacks_and_character(self):
         sid='chat-authoritative'
         rpc=self.ctx.rpcs

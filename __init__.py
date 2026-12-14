@@ -604,6 +604,19 @@ def register(ctx):
             dict(id=e,label=e,special=True) for e in SPECIAL.values()]
         return result
     def get_catalog(params,**kwargs):
+        if params.get('rates_only') is True:
+            from .specialists import SPECIAL
+            service=catalog_service()
+            key=service.keygetter()
+            if not key:
+                return {'rates':{},'missing_key':True}
+            ids=set(SPECIAL.values())
+            for row in MODEL_CATALOG:
+                ids.add(row['id'])
+                if row.get('edit_endpoint'):
+                    ids.add(row['edit_endpoint'])
+            rates,_=service.rates(sorted(ids),key)
+            return {'rates':rates,'edits':{r['id']:r['edit_endpoint'] for r in MODEL_CATALOG if r.get('edit_endpoint')}}
         result=catalog_service().snapshot(refresh=params.get('refresh') is True)
         result['billing_key_configured']=billing_configured()
         return with_sets(result)

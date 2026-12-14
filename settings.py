@@ -166,7 +166,7 @@ class Preferences:
         sid = canonical_session(session_id)
         return {'settings': self.effective(sid), 'defaults': self.defaults(),
                 'catalog': model_catalog(), 'key_configured': bool(self.key_available()),
-                'session_id': session_id, 'version': '1.3.3',
+                'session_id': session_id, 'version': '1.3.4',
                 'recovery_warning': ('Общие настройки восстановлены из безопасного снимка. Повторите сохранение общих настроек.'
                                      if self._recovery_defaults() is not None else None),
                 'consent': 'granted' if self.journal.consent_status(sid) else 'required'}

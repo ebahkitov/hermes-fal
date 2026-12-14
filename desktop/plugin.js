@@ -223,6 +223,12 @@ function createCatalogClient(bridge, epoch) {
       if (!result || typeof result.status !== 'string') throw fault('invalid_snapshot')
       return result
     },
+    async rates(scope) {
+      check(scope)
+      const data=await requestScoped(bridge,scope,`plugin.${PLUGIN}.catalog.get`,{rates_only:true},current)
+      check(scope)
+      return data
+    },
     async load(scope, refresh = false) {
       check(scope)
       await checkPluginRpc(bridge, scope, current)
@@ -289,7 +295,7 @@ function priceLabel(prices) {
   if (!Array.isArray(prices) || !prices.length) return 'Цена пока недоступна'
   const labels = prices.filter(price => price?.unit_price !== null && price?.unit_price !== undefined && price?.unit_price !== '' &&
     Number.isFinite(Number(price.unit_price)) && Number(price.unit_price) >= 0 && price.unit && price.currency)
-    .map(price => `${Number(price.unit_price)} ${price.currency} / ${russianLabel(price.unit)}`)
+    .map(price => `${Number(price.unit_price)} ${price.currency} / ${RU_LABELS[price.unit.toLowerCase()]||price.unit}`)
   return labels.length ? labels.join(' · ') : 'Цена пока недоступна'
 }
 
@@ -640,7 +646,7 @@ function photoChoices(catalog, tier, use) {
 
 let requestedTier='economy'
 const tierNames={economy:'Эконом',standard:'Средний',pro:'Топ',custom:'Пользовательский'}
-function StackEditor({snapshot,disabled,onSave}) {
+function StackEditor({snapshot,disabled,onSave,tariffs=null}) {
   const [tier,setTier]=useState(requestedTier)
   const [groups,setGroups]=useState({custom:[],...snapshot.stacks})
   const defaults={custom:.03,...(snapshot.limits||{economy:.03,standard:.10,pro:.50})}
@@ -654,6 +660,7 @@ function StackEditor({snapshot,disabled,onSave}) {
   const update=list=>setGroups({...groups,[tier]:list})
   return h('section',{style:{...studioStack,border:'1px solid var(--ui-stroke-secondary)',borderRadius:12,padding:14}},
     h('strong',null,'Наборы моделей'),
+    h('small',null,'Тарифы FAL за единицу. Итог зависит от параметров и числа изображений.'),
     h('div',{style:studioRow},...Object.entries(tierNames).map(([id,label])=>
       h(Button,{key:id,type:'button',size:'sm',variant:tier===id?'primary':'outline',disabled,
         'aria-pressed':tier===id,onClick:()=>setTier(id)},label+' · '+groups[id].length))),
@@ -667,8 +674,12 @@ function StackEditor({snapshot,disabled,onSave}) {
     ...[...ids,...choices.map(c=>c.id).filter(id=>!ids.includes(id))].map(id=>{
       const checked=ids.includes(id),row=byId.get(id)
       return h('div',{key:id,style:{...studioRow,justifyContent:'space-between',padding:'4px 0'}},
+        h('div',{style:{display:'grid',gap:3,flex:'1 1 210px',minWidth:0,overflowWrap:'anywhere'}},
         h('label',{style:{overflowWrap:'anywhere'}},h('input',{type:'checkbox',disabled,checked,
           onChange:()=>update(checked?ids.filter(x=>x!==id):[...ids,id])}),' ',row?.label||id),
+        h('small',{style:{color:'var(--ui-text-secondary)'}},!tariffs?'Загрузка тарифа…':tariffs.missing_key?'Добавьте ключ FAL':
+          (row?.special?'Операция · ':'Создание · ')+priceLabel(tariffs.rates?.[id])+
+          (tariffs.edits?.[id]?'  /  Правка · '+priceLabel(tariffs.rates?.[tariffs.edits[id]]):''))),
         checked&&!row?.special&&id!==ids[0]?studioButton('На первое место',()=>update([id,...ids.filter(x=>x!==id)]),disabled):null)
     }),
     !valid&&h('span',{role:'alert'},'Добавьте модель генерации в каждый набор.'),
@@ -818,6 +829,7 @@ function FalSettingsPage() {
   const [pending, setPending] = useState(false)
   const [error, setError] = useState('')
   const [message, setMessage] = useState('')
+  const [tariffs,setTariffs]=useState(null)
   const [billing, setBilling] = useState(null)
   const [billingPending, setBillingPending] = useState(false)
   const billingTicket = useRef(0)
@@ -842,6 +854,11 @@ function FalSettingsPage() {
       if (ownTicket !== ticket.current || !catalogApi.current(scope)) return
       setSnapshot(result)
       setEnabledIds([...result.enabled_ids])
+      setTariffs(null)
+      const showRates=data=>{
+        if(loadedScope.current===scope && catalogApi.current(scope)) setTariffs(data||{})
+      }
+      void catalogApi.rates(scope).then(showRates,()=>showRates({}))
       loadedScope.current = scope
     } catch (problem) {
       if (ownTicket === ticket.current && catalogApi.current(scope) && problem?.code !== 'stale') setError(friendlyError(problem))
@@ -902,7 +919,7 @@ function FalSettingsPage() {
     h('h2', { style: { margin: 0 } }, 'FAL — изображения'),
     h('p', { style: { margin: 0, color: 'var(--ui-text-secondary)' } },
       'Выберите состав наборов для этого профиля. В чате достаточно нажать название набора и описать задачу. Избранное в каталоге хранится отдельно.'),
-    ready && snapshot?.stacks && h(StackEditor,{key:JSON.stringify([profile,connection,epoch,snapshot.stacks,snapshot.limits]),snapshot,disabled:pending||dirty,onSave:save}),
+    ready && snapshot?.stacks && h(StackEditor,{key:JSON.stringify([profile,connection,epoch,snapshot.stacks,snapshot.limits]),snapshot,tariffs,disabled:pending||dirty,onSave:save}),
     h('div', { style: { display: 'flex', flexDirection: 'column', gap: 8, padding: 14, border: '1px solid var(--ui-stroke-secondary)', borderRadius: 8 } },
       h('strong', {}, 'Ключ для проверки цен'),
       h('span', { role: 'status', style: { color: 'var(--ui-text-secondary)', fontSize: 12 } }, !snapshot ? 'Проверяем настройку…'
