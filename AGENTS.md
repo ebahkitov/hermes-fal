@@ -13,7 +13,7 @@ This is the unified FAL Safe 0.3.0 plugin for Hermes: Python tools/providers, De
 
 - Safety is mandatory. Nano adapters send `safety_tolerance: "1"` and `limit_generations: true`; other supported adapters send `enable_safety_checker: true`. No bypass option, prompt override, silent endpoint fallback or relaxed policy.
 - Validate result flags where the endpoint contract requires them. Never invent FLUX-style flags for endpoints whose documented response omits them, and never describe absent flags as a separate completed safety inspection.
-- Consent covers the current conversation and exact generation/billing profile. Model, quality, dimensions, quantity, generation/edit mode, relevant reference profile, format or tariff changes require renewed consent. Preserve revocation while a card is open.
+- For selected stacks, one explicit chat grant covers foreground user requests within disclosed per-image bounds and unchanged stack membership and monthly budget. Switches between covered tiers do not request new consent. Stop on excess after approval. Recheck quotes, scope and revocation before submission. Legacy profiles retain exact-profile approval.
 - Saved consent does not authorize cron, unattended turns, autonomous batches, hidden variants or automatic POST retries.
 - Persist an attempt before paid submission. Redelivery of the same call reuses its receipt. A lost submit response is unknown, not proof it was free or safe to repeat.
 - Keep direct tools separate from built-in dispatch so a discovery failure cannot select legacy FAL. Preserve `image_gen` in disabled toolsets without erasing other entries.

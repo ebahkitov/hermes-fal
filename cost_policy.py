@@ -12,6 +12,7 @@ class Budget:
     active: Callable
     alternatives: tuple = ()
     resolution: int | None = None
+    scope: tuple | None = None
 
 
 def cost(quote):
@@ -72,3 +73,46 @@ def cheaper(engine, plans, mask=None):
         if len(candidate) == len(plans):
             best, best_total = candidate, total
     return best
+
+
+def chat_scope(groups, limits, ceiling, monthly):
+    import hashlib
+    import json
+    bounds = {key:min(value, ceiling) for key,value in limits.items()}
+    encoded = json.dumps([groups,bounds,monthly],sort_keys=True).encode()
+    grant = 'chat-v1:' + hashlib.sha256(encoded).hexdigest()
+    text = ('Разрешить в этом чате текущий заказ и последующие явно запрошенные изображения '
+            'без повторных вопросов при переключении наборов? Порог на одно изображение с резервом '
+            f'Эконом ${bounds["economy"]:g}, Средний ${bounds["standard"]:g}, Топ ${bounds["pro"]:g}, Пользовательский ${bounds["custom"]:g}. '
+            'Серия до 12 изображений оплачивается за каждое. '
+            + (f'Лимит на месяц ${monthly:g}. ' if monthly is not None else 'Месячный лимит не установлен. ')
+            + 'Модель и тариф могут меняться в этих пределах. Только текущий заказ может включать '
+            'указанное ниже превышение. Отозвать разрешение можно в панели FAL.\n')
+    return grant,text
+
+
+def price_summary(result, read):
+    """Report only fully matched billing totals. Estimates never count as actual spend."""
+    rows = result.get('results',[result])
+    done = [r for r in rows if r.get('success') and r.get('request_id')]
+    if not done:
+        return
+    ids = list(dict.fromkeys(r['request_id'] for r in done))
+    if len(ids)!=len(done):
+        return
+    try:
+        bill = read(ids)
+    except Exception:
+        bill = {}
+    if bill.get('status')=='ok' and bill.get('cost_total') is not None:
+        text = f"Списано за {len(ids)} шт. — ${bill['cost_total']}."
+        result['billed_usd']=bill['cost_total']
+    elif all((r.get('estimated_cost') or {}).get('estimated_usd') is not None for r in done):
+        total=sum(Decimal(str(r['estimated_cost']['estimated_usd'])) for r in done)
+        text=f"Оценка за {len(ids)} шт. — ${total:f}. Списание пока не подтверждено."
+    else:
+        text='Стоимость пока не подтверждена.'
+    if len(done)!=len(rows) or not result.get('success'):
+        text='Только завершённые результаты. '+text
+    result['price_summary']=text
+    result['display_hint']=result.get('display_hint','')+' Show every completed image and this cost line exactly once: '+text

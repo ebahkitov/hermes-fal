@@ -638,18 +638,19 @@ function photoChoices(catalog, tier, use) {
   return catalog.filter(m=>m.photo_set===tier && (use==='draw' || (m.editing && (use==='edit' || m.supports_mask))))
 }
 
-const tierNames={economy:'Эконом',standard:'Средний',pro:'Топ'}
+let requestedTier='economy'
+const tierNames={economy:'Эконом',standard:'Средний',pro:'Топ',custom:'Пользовательский'}
 function StackEditor({snapshot,disabled,onSave}) {
-  const [tier,setTier]=useState('economy')
-  const [groups,setGroups]=useState(snapshot.stacks)
-  const defaults=snapshot.limits||{economy:.03,standard:.10,pro:.50}
+  const [tier,setTier]=useState(requestedTier)
+  const [groups,setGroups]=useState({custom:[],...snapshot.stacks})
+  const defaults={custom:.03,...(snapshot.limits||{economy:.03,standard:.10,pro:.50})}
   const [limits,setLimits]=useState(defaults)
   const prices=Object.fromEntries(Object.entries(limits).map(([k,v])=>[k,Number(String(v).trim().replace(',','.'))]))
   const validPrices=Object.values(limits).every(v=>/^(?:\d+(?:[.,]\d+)?|[.,]\d+)$/.test(String(v).trim()))&&Object.values(prices).every(v=>Number.isFinite(v)&&v>=.001&&v<=10)
   const choices=snapshot.choices
   const byId=new Map(choices.map(c=>[c.id,c]))
   const ids=groups[tier]
-  const valid=Object.values(groups).every(list=>list.some(id=>byId.has(id)&&!byId.get(id).special))
+  const valid=Object.entries(groups).every(([key,list])=>(key==="custom"&&!list.length)||list.some(id=>byId.has(id)&&!byId.get(id).special))
   const update=list=>setGroups({...groups,[tier]:list})
   return h('section',{style:{...studioStack,border:'1px solid var(--ui-stroke-secondary)',borderRadius:12,padding:14}},
     h('strong',null,'Наборы моделей'),
@@ -661,8 +662,8 @@ function StackEditor({snapshot,disabled,onSave}) {
         style:{width:'100%',boxSizing:'border-box',padding:8,borderRadius:6,border:'1px solid var(--ui-stroke-secondary)'},
         onChange:e=>setLimits({...limits,[tier]:e.target.value})})),
     !validPrices&&h('span',{role:'alert'},'Введите сумму от 0,001 до 10 USD для каждого набора.'),
-    h('small',null,'Общий лимит чата остаётся обязательным. При превышении порога Hermes проверит более дешёвые модели и запросит согласие.'),
-    h('small',null,'Первая совместимая модель имеет приоритет. Нужна хотя бы одна модель генерации в каждом наборе.'),
+    h('small',null,'В чате достаточно одного согласия для всех настроенных наборов. При превышении Hermes проверит более дешёвые модели. Общий лимит обязателен.'),
+    h('small',null,'Первая совместимая модель имеет приоритет. Добавьте хотя бы одну модель генерации. Пустой пользовательский набор отключён.'),
     ...[...ids,...choices.map(c=>c.id).filter(id=>!ids.includes(id))].map(id=>{
       const checked=ids.includes(id),row=byId.get(id)
       return h('div',{key:id,style:{...studioRow,justifyContent:'space-between',padding:'4px 0'}},
@@ -671,7 +672,7 @@ function StackEditor({snapshot,disabled,onSave}) {
         checked&&!row?.special&&id!==ids[0]?studioButton('На первое место',()=>update([id,...ids.filter(x=>x!==id)]),disabled):null)
     }),
     !valid&&h('span',{role:'alert'},'Добавьте модель генерации в каждый набор.'),
-    studioButton('Сохранить наборы',()=>onSave(groups,prices),disabled||!valid||!validPrices||(JSON.stringify(groups)===JSON.stringify(snapshot.stacks)&&JSON.stringify(prices)===JSON.stringify(defaults))))
+    studioButton('Сохранить наборы',()=>onSave(groups,prices),disabled||!valid||!validPrices||(JSON.stringify(groups)===JSON.stringify({custom:[],...snapshot.stacks})&&JSON.stringify(prices)===JSON.stringify(defaults))))
 }
 
 function FalPanel() {
@@ -769,11 +770,11 @@ function FalPanel() {
     : active ? 'FAL · '+(tierNames[snapshot.stack]||'Подключено')+(snapshot.key_configured?'':' · Нет ключа') : 'FAL выключен · Только генератор чата'
   const controls = []
   if (draft && snapshot) {
-    controls.push(h('div',{key:'tiers',style:{display:'grid',gridTemplateColumns:'repeat(3,minmax(0,1fr))',gap:6}},
+    controls.push(h('div',{key:'tiers',style:{display:'grid',gridTemplateColumns:'repeat(2,minmax(0,1fr))',gap:6}},
       ...Object.entries(tierNames).map(([id,label])=>{
         const chosen=active && snapshot.stack===id
         return h('button',{key:id,type:'button','aria-pressed':chosen,disabled:disabled||chosen,
-          onClick:()=>act('stack',id),style:{background:chosen?'#225edb':'var(--ui-bg-secondary, #edf1f8)',
+          onClick:()=>{if(id==='custom'&&!snapshot.custom_ready){requestedTier='custom';setExpanded(false);host.navigate(pluginSettingsHref(PLUGIN))}else return act('stack',id)},style:{overflowWrap:'anywhere',background:chosen?'#225edb':'var(--ui-bg-secondary, #edf1f8)',
             color:chosen?'white':'var(--ui-text-primary)',border:'1px solid var(--ui-stroke-secondary)',
             borderRadius:9,padding:'11px 2px',fontWeight:600,cursor:chosen?'default':'pointer'}},label)
       })))
@@ -784,7 +785,7 @@ function FalPanel() {
       if(scopeReady && expanded) controls.push(h(Studio,{key:JSON.stringify([sessionId,profile,connection,activationEpoch]),scope:loadedScope.current,disabled}))
       controls.push(h(Button,{key:'off',type:'button',size:'sm',variant:'text',disabled,onClick:()=>act('source','chat')},'Отключить FAL в этом чате'))
     controls.push(h('div', { key: 'consent', style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8, color: 'var(--ui-text-secondary)', fontSize: 12 } },
-      h('span', {}, snapshot.consent === 'granted' ? 'Разрешение для этого чата получено.' : 'Перед запуском потребуется подтверждение расходов.'),
+      h('span', {}, snapshot.consent === 'granted' ? 'Разрешение для этого чата получено.' : 'При первой генерации подтвердите расходы для этого чата.'),
       snapshot.consent === 'granted' ? h(Button, { type: 'button', size: 'sm', variant: 'text', disabled, onClick: () => act('revoke') }, 'Отозвать разрешение') : null
     ))
     }
@@ -801,7 +802,7 @@ function FalPanel() {
       h('div', { style: { display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'center' } },
         h(Button, { type: 'button', size: 'sm', variant: 'text', onClick: openSettings }, 'Ключ и настройки'),
         h(Button, { type: 'button', size: 'sm', variant: 'text', disabled: loading || pending, onClick: () => setRefresh(value => value + 1) }, 'Обновить'),
-        h(Button, {type:'button',size:'sm',variant:'text',onClick:()=>{setExpanded(false);host.navigate(pluginSettingsHref(PLUGIN))}},'Настроить наборы')
+        h(Button, {type:'button',size:'sm',variant:'text',onClick:()=>{requestedTier=snapshot?.stack||'economy';setExpanded(false);host.navigate(pluginSettingsHref(PLUGIN))}},'Настроить наборы')
       )
     ) : null
   )

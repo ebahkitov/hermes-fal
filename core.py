@@ -448,6 +448,14 @@ class Engine:
             if not custom:
                 notice=notice.split('Разрешить эту')[0]+json.dumps(payload['prompt'],ensure_ascii=False)
             notice=extra_notice+'Разрешить только этот запрос без изменения лимитов?\n'+notice
+        chat_scope=policy.scope if policy and batch is None else None
+        if chat_scope:
+            profile_hash,terms=chat_scope
+            if previous_profile==profile_hash and detail.get('excess_usd'):
+                return failure('estimate_exceeds_local_limit',inference_submitted=False,**detail)
+            once=False
+            notice=terms+extra_notice+notice[notice.index('FAL: '):].split('Это оценка по текущему тарифу')[0]+'Оценка не гарантирует сумму списания.'
+            notice+= '\n'+json.dumps([profile.get('native',{}),payload['prompt']],ensure_ascii=False)
         needs_consent = batch is None and (once or model == VIDEO or previous_profile != profile_hash)
         if needs_consent and self.consent(notice) != 'accept':
             return failure('cost_consent_declined', inference_submitted=False,**detail)
@@ -471,7 +479,7 @@ class Engine:
                   'reference_count':len(images or []),
                   'num_images': count, 'settings': settings, 'session': self.session,
                   'consent_profile': profile_hash, 'consent_revision': revision}
-        if once or batch is not None:
+        if once or (batch is not None and not (policy and policy.scope)):
             record['one_time']=True
         if switch:
             record['original_hash']=switch[2]

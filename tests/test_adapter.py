@@ -120,6 +120,31 @@ class AdapterTests(unittest.TestCase):
     def generation(self, args):
         return json.loads(self.ctx.tools['fal_safe_generate']['handler'](args))
 
+    def test_custom_stack_and_pair_repeat(self):
+        sid='chat-authoritative'
+        rpc=self.ctx.rpcs
+        snap=rpc['catalog.get']({})
+        self.assertEqual(snap['stacks']['custom'],[])
+        with self.assertRaises(ValueError):
+            rpc['settings.set'](dict(stack='custom',scope='chat'),session_id=sid)
+        groups=dict(snap['stacks'],custom=['fal-ai/flux-2/klein/9b'])
+        rpc['catalog.set'](dict(stacks=groups,previous=snap['stacks']))
+        rpc['settings.set'](dict(stack='custom',scope='chat'),session_id=sid)
+        self.assertEqual(rpc['settings.get']({},session_id=sid)['stack'],'custom')
+        before=self.ctx.hooks['pre_llm_call']
+        guide=before(user_message='Повтори запрос',session_id=sid,turn_id='t',
+            conversation_history=[{'role':'user','content':'Поменяй лица местами'}])
+        self.assertIn('paired_edit=true',guide['context'])
+        args=dict(prompt='exchange',paired_edit=True,reference_images=['one','two'])
+        rejected=self.generation(dict(args,model_id='openai/gpt-image-2.6/flare/edit'))
+        self.assertEqual(rejected['error_type'],'outside_chat_model_set')
+        rpc['settings.set'](dict(stack='standard',scope='chat'),session_id=sid)
+        batch=sys.modules[self.adapter.__name__+'.batch'] if self.adapter.__name__+'.batch' in sys.modules else importlib.import_module(self.adapter.__name__+'.batch')
+        with patch.object(self.adapter,'prepare_references',return_value=(['left','right'],None)),patch.object(batch,'run_batch',return_value=dict(success=True)) as run:
+            self.assertTrue(self.generation(dict(args,model_id='openai/gpt-image-2.6/flare/edit'))['success'])
+            self.assertEqual([x[1] for x in run.call_args.args[1]],[['left','right'],['right','left']])
+            self.assertEqual(run.call_args.args[2]['model'],'openai/gpt-image-2.6/flare/text-to-image')
+
     def test_stack_edit_preflight_no_external_calls(self):
         sid='chat-authoritative'
         self.ctx.config['generation_max_estimate_usd']=.2
@@ -146,7 +171,7 @@ class AdapterTests(unittest.TestCase):
         rpc=self.ctx.rpcs
         snap=rpc['catalog.get']({})
         original=snap['limits']
-        self.assertEqual(original,dict(economy=.03,standard=.1,pro=.5))
+        self.assertEqual(original,dict(economy=.03,standard=.1,pro=.5,custom=.03))
         values=dict(stacks=snap['stacks'],previous=snap['stacks'],prior_limits=original)
         for v in (False,0,None,11,float('nan'),'0.03'):
             with self.assertRaises(ValueError):
@@ -318,7 +343,7 @@ class AdapterTests(unittest.TestCase):
         self.assertEqual(entry['toolset'], 'fal_safe')
         self.assertEqual(entry['requires_env'], ['FAL_KEY'])
         schema = entry['schema']['parameters']
-        self.assertEqual(set(schema['properties']), {'prompt', 'requested_resolution','reference_images','mask_image','media','batch_images','series_prompts','pdf','markup_image','native','pages','operation','model_id','character_reference'})
+        self.assertEqual(set(schema['properties']), {'prompt', 'requested_resolution','reference_images','mask_image','media','batch_images','series_prompts','pdf','markup_image','native','pages','operation','model_id','character_reference','paired_edit'})
         self.assertEqual(schema['required'], ['prompt'])
         self.assertIs(schema['additionalProperties'], False)
         self.assertEqual(schema['properties']['prompt']['maxLength'], 4000)

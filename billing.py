@@ -29,11 +29,11 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-def _read_json(params, key):
+def _read_json(params, key, *, timeout=20):
     request = urllib.request.Request(BILLING_URL + '?' + urllib.parse.urlencode(params, doseq=True),
         headers={'Authorization': 'Key ' + key, 'Accept': 'application/json'}, method='GET')
     try:
-        with urllib.request.build_opener(NoRedirect()).open(request, timeout=20) as response:
+        with urllib.request.build_opener(NoRedirect()).open(request, timeout=timeout) as response:
             raw = response.read(MAX_RESPONSE_BYTES + 1)
     except urllib.error.HTTPError as error:
         code = error.code

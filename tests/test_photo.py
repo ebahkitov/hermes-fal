@@ -164,6 +164,34 @@ class Photo(unittest.TestCase):
         self.assertFalse(r['success'])
         self.assertFalse(self.posts())
 
+    def test_scope_and_two_results(self):
+        policy=importlib.import_module(core.__package__+'.cost_policy')
+        groups=dict(catalog.PHOTO_SETS,custom=[])
+        scope=policy.chat_scope(groups,dict(catalog.PHOTO_CAPS,custom=.03),.2,None)
+        self.e.budget=policy.Budget(.2,lambda:True,scope=scope)
+        self.s.update(model='fal-ai/flux-2/klein/9b',max_estimate_usd=.03)
+        pair=['data:image/png;base64,AA==','data:image/png;base64,AQ==']
+        self.items=[('edit',pair),('edit',pair[::-1])]
+        self.assertTrue(self.go()['success'])
+        self.assertEqual(len(self.posts()),2)
+        self.assertTrue(self.j.consent_status('photo'))
+        self.s.update(model='fal-ai/flux/schnell',max_estimate_usd=.1)
+        self.assertTrue(self.e.generate('sun',settings=self.s,request_token='next')['success'])
+        self.assertEqual(len(self.notices),1)
+        self.j.revoke_consent('photo')
+        self.assertTrue(self.e.generate('moon',settings=self.s,request_token='again')['success'])
+        self.assertEqual(len(self.notices),2)
+
+    def test_price_summary(self):
+        policy=importlib.import_module(core.__package__+'.cost_policy')
+        result=dict(success=True,results=[dict(success=True,request_id=k,estimated_cost=dict(estimated_usd=.033)) for k in ('one','two')])
+        policy.price_summary(result,lambda ids:dict(status='partial',cost_total='.01'))
+        self.assertIn('0.066',result['price_summary'])
+        self.assertNotIn('billed_usd',result)
+        policy.price_summary(result,lambda ids:dict(status='ok',cost_total='0.061'))
+        self.assertIn('0.061',result['price_summary'])
+        self.assertEqual(result['billed_usd'],'0.061')
+
     def test_tiers(self):
         rows=catalog.model_catalog()
         ids=[i for group in catalog.PHOTO_SETS.values() for i in group]

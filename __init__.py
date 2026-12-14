@@ -109,6 +109,7 @@ def register(ctx):
 
     providers=OrderedDict()
     bindings=OrderedDict()
+    paired_calls=OrderedDict()
     image_names={'image_generate','image_gen','generate_image','image_generation','chat_image_generate','fal_safe_generate'}
     def cache(mapping,key,value):
         with lock:
@@ -138,19 +139,23 @@ def register(ctx):
         video=isinstance(user_message,str) and re.search(
             r'(?i)^(?:пожалуйста[, ]+|please )?(?:создай|сгенерируй|сделай|generate|create|make)\s+(?:a |an |короткое |short )?(?:видео|ролик|video)\b',
             user_message.strip())
-        if not video and not image_request(user_message):
+        from .image_source import image_intent
+        intent=image_intent(user_message,kw.get('conversation_history'))
+        if not video and not intent:
             return
         mode=source(data_directory(),scope_id(session_id))
         if video and mode=='chat':
             return {'context':'FAL video is off. No paid fallback.'}
         if mode=='fal':
-            mode=('video' if video else 'fal') if key_available() else 'missing'
+            mode=('video' if video else 'pair' if intent=='pair' else 'fal') if key_available() else 'missing'
         cache(turns,ident,mode)
         return policy(mode)
 
     def allowed(mode):
         if mode=='missing':
             return set()
+        if mode=='pair':
+            return {'fal_safe_generate','fal_safe_status','tool_search','tool_describe'}
         names={'clarify','vision_analyze','tool_search','tool_describe'}
         if mode=='chat':
             return names|{'chat_image_generate'}
@@ -175,6 +180,18 @@ def register(ctx):
             mode=source(data_directory(),scope_id(session_id))
         if name not in allowed(mode):
             return dict(action='block',message=policy(mode)['context'])
+        if mode=='pair' and name=='fal_safe_generate':
+            params=kw.get('args',{})
+            if tool_name=='tool_call':
+                params=calls[0].get('arguments',calls[0].get('args',{}))
+            if isinstance(params,dict) and params.get('paired_edit') is not True:
+                return dict(action='block',message=policy('pair')['context'])
+            if tool_name!='tool_call' and turn_id and kw.get('tool_call_id'):
+                with lock:
+                    previous=paired_calls.get(ident)
+                    if previous and previous!=kw['tool_call_id']:
+                        return dict(action='block',message='Pair already requested. Do not retry.')
+                    cache(paired_calls,ident,kw['tool_call_id'])
         if name=='chat_image_generate' and kw.get('tool_call_id') and provider:
             cache(bindings,(chat_identity(),kw['tool_call_id']),provider)
 
@@ -219,6 +236,19 @@ def register(ctx):
         'properties':{'prompt':{'type':'string'},'aspect_ratio':{'type':'string','enum':['square','portrait','landscape']},
         'reference_images':{'type':'array','maxItems':16,'items':{'type':'string'}}},'required':['prompt']}})
 
+    def report(result):
+        from .cost_policy import price_summary
+        def read(ids):
+            from .billing import BillingClient, _read_json
+            from datetime import datetime,timezone,timedelta
+            key=get_secret('FAL_BILLING_KEY') or ''
+            if not key:
+                return {}
+            now=datetime.now(timezone.utc)
+            return BillingClient(key,fetch=lambda p,k:_read_json(p,k,timeout=3),max_pages=1).read(ids,(now-timedelta(days=1)).isoformat(),now.isoformat())
+        price_summary(result,read)
+        return json.dumps(result,ensure_ascii=False)
+
     def generate(args, **kwargs):
         if not interactive_chat_allowed():
             return json.dumps(failure('interactive_chat_required', inference_submitted=False))
@@ -236,12 +266,18 @@ def register(ctx):
         if args.get('media', 'image') == 'video':
             if set(args) - {'prompt', 'media'}:
                 return json.dumps(failure('video_text_only', inference_submitted=False))
-            return json.dumps(make_engine(session).video(args.get('prompt'), settings['max_estimate_usd'], request_token))
+            return report(make_engine(session).video(args.get('prompt'), settings['max_estimate_usd'], request_token))
         if args.get('media', 'image') != 'image':
             return json.dumps(failure('invalid_media', inference_submitted=False))
         from .catalog import MODEL_BY_ID
         from .native_photo import FIELDS, preferences as native_values, validate
         from .illustrations import attach
+        pair=args.get('paired_edit') is True
+        if pair:
+            if (not isinstance(args.get('reference_images'),list) or len(args['reference_images'])!=2
+                    or set(args)-{'prompt','model_id','paired_edit','reference_images','requested_resolution','media','pdf','pages'}
+                    or settings['num_images']!=1):
+                return json.dumps(failure('pair_requires_two_originals',inference_submitted=False))
         editing=bool(args.get('character_reference') or args.get('batch_images') or args.get('reference_images'))
         endpoint=MODEL_BY_ID.get(settings['model'],{}).get('edit_endpoint') if editing else settings['model']
         from .specialists import SPECIAL, prepare as prepare_special
@@ -267,6 +303,8 @@ def register(ctx):
                 requirements=dict(references=count,mask=bool(args.get('mask_image')),markup=bool(args.get('markup_image')),
                                   requested_resolution=args.get('requested_resolution'))
                 model=args.get('model_id') if 'model_id' in args else plan(settings,requirements,members,group)['recommended']
+                if editing and isinstance(model,str) and model not in MODEL_BY_ID:
+                    model=next((k for k,v in MODEL_BY_ID.items() if v.get('edit_endpoint')==model),model)
                 if model is None:
                     raise ValueError('no_compatible_model_in_set')
                 settings=select(settings,model,count,requirements['mask'],requirements['markup'],
@@ -285,16 +323,23 @@ def register(ctx):
             from .publication import copy_for
             try:
                 count=custom.get('num_images',1) if operation else settings.get('num_images',1)
-                copy_for(pages,len(args.get('batch_images') or args.get('series_prompts') or [None])*count)
+                copy_for(pages,(2 if pair else 1)*len(args.get('batch_images') or args.get('series_prompts') or [None])*count)
             except (TypeError,ValueError):
                 return json.dumps(failure('one_title_and_text_per_image_required',inference_submitted=False))
         if pdf and custom.get('output_format') in ('gif','svg'):
             return json.dumps(failure('pdf_static_images_only',inference_submitted=False))
         engine=make_engine(session)
         ceiling=preferences().effective(session)['max_estimate_usd'] if group else None
+        def scope():
+            from .cost_policy import chat_scope
+            from .studio import options
+            pref=preferences()
+            return chat_scope(pref.sets(),pref.limits(),ceiling,options(pref.journal,session)['cap'])
+        grant=scope() if group and request_token else None
         def active():
             return (interactive_chat_allowed() and chat_identity() == session
                     and source(data_directory(),session)=='fal'
+                    and (not grant or scope()==grant)
                     and preferences().stack(session)==(saved_settings,group,members)
                     and (not group or preferences().effective(session)['max_estimate_usd']==ceiling))
         if group and request_token:
@@ -305,7 +350,7 @@ def register(ctx):
                     if row['model_id']!=settings['model'] and not native_values(engine.journal,session,row['endpoint']):
                         alternatives.append(select(saved_settings,row['model_id'],requirements['references'],requirements['mask'],
                                                    False,requirements['requested_resolution'],members))
-            engine.budget=Budget(ceiling,active,tuple(alternatives),args.get('requested_resolution'))
+            engine.budget=Budget(ceiling,active,tuple(alternatives),args.get('requested_resolution'),grant)
         if 'batch_images' in args or 'series_prompts' in args:
             from .batch import run_batch
             keys = set(args) - {'character_reference','model_id','prompt', 'media', 'requested_resolution','pdf','native','pages'}
@@ -330,7 +375,7 @@ def register(ctx):
                              args.get('requested_resolution'),native=custom)
             if pdf:
                 attach(result,Journal(data_directory()),session,pages)
-            return json.dumps(result,ensure_ascii=False)
+            return report(result)
         extra={'native':custom} if custom else {}
         markup=args.get('markup_image')
         if markup and (args.get('mask_image') or not args.get('reference_images')):
@@ -345,6 +390,20 @@ def register(ctx):
                     extra['markup']=mask
             except Exception:
                 return json.dumps(failure('reference_image_unavailable_or_unsafe',inference_submitted=False))
+        if pair:
+            from .batch import run_batch
+            refs=extra['images']
+            if len(refs)!=2 or refs[0]==refs[1]:
+                return json.dumps(failure('pair_requires_two_originals',inference_submitted=False))
+            task=args.get('prompt')
+            if not isinstance(task,str) or not task.strip():
+                return json.dumps(failure('invalid_prompt',inference_submitted=False))
+            instruction=task+'\nEdit the FIRST image only using the second as reference. Keep the first composition. One standalone photograph, no collage.'
+            result=run_batch(engine,[(instruction,refs),(instruction,refs[::-1])],settings,request_token,active,
+                             args.get('requested_resolution'),native=custom)
+            if pdf:
+                attach(result,engine.journal,session,pages)
+            return report(result)
         if operation:
             try:
                 refs=extra.get('images',[])
@@ -360,12 +419,12 @@ def register(ctx):
                                     'Ask for smaller JPEG attachments. '
                                     'Do not claim a verified billing outcome.')
         if result.get('success'):
-            result['display_hint'] = 'Display only the generated images. Do not append request IDs, safety flags, dimensions or diagnostic captions unless asked. Do not claim a visual inspection you did not perform.'
+            result['display_hint'] = 'Display all generated images and price_summary. Do not append request IDs, safety flags, dimensions or diagnostic captions unless asked. Do not claim a visual inspection you did not perform.'
             if result.get('size_matches_request') is False:
                 result['display_hint']='Show the image and clearly explain that FAL returned a different pixel size than requested. Do not retry automatically.'
         if pdf:
             attach(result,Journal(data_directory()),session,pages)
-        return json.dumps(result, ensure_ascii=False)
+        return report(result)
 
     from .specialists import SPECIAL
     pages_schema={'type':'array','minItems':1,'maxItems':48,
@@ -420,7 +479,7 @@ def register(ctx):
     ctx.register_tool(name='fal_safe_generate', toolset='fal_safe', handler=generate, requires_env=['FAL_KEY'],
         description='Create a short Wan video from text or FAL images using saved chat settings, mandatory safety and chat cost consent.', emoji='🎨',
         schema={'name': 'fal_safe_generate',
-                'description': 'For explicit video requests use media=video with prompt only. Otherwise generate or edit images using saved FAL settings for THIS chat. Include reference_images ONLY from images explicitly attached/identified by the user for this request. Safety always ON. First use asks for human cost consent; same settings and tariff reuse that chat consent. Model, quality, size, references count or output count changes require confirmation again. No hidden retries: use fal_safe_status. Use fal_safe_photo capabilities for controls. For illustrated stories and publications always supply pages and return one PDF unless requested otherwise. Display images without technical captions.',
+                'description': 'For explicit video requests use media=video with prompt only. Otherwise generate or edit images using saved FAL settings for THIS chat. Include reference_images ONLY from images explicitly attached/identified by the user for this request. Safety always ON. The plugin handles spending consent in this chat. No separate clarification about price or switching stacks. Use paired_edit=true for a two-way swap. No hidden retries: use fal_safe_status. Use fal_safe_photo capabilities for controls. For illustrated stories and publications always supply pages and return one PDF unless requested otherwise. Display images without technical captions.',
                 'parameters': {'type': 'object', 'properties': {
                     'prompt': {'type': 'string', 'minLength': 1, 'maxLength': 4000},
                     'media': {'type':'string','enum':['image','video'],
@@ -441,6 +500,7 @@ def register(ctx):
                         'description':'Only for explicit illustration series. Separate subjects sharing prompt as the style. Optional shared character_reference.'},
                     'requested_resolution': {'type': 'integer', 'minimum': 512, 'maximum': 16384,
                         'description': 'Size ONLY when explicitly requested (8K=8192; Nano uses native pixel-area tiers). Never omit or shrink to fit settings. Unsupported sizes stop without payment.'},
+                    'paired_edit':{'type':'boolean','description':'For reciprocal edits like swapping faces use true with two original reference_images in one call. Returns two separate photos. Do not send a second call.'},
                     'reference_images': {'type':'array','maxItems':16,'items':{'type':'string','maxLength':4096},
                         'description':'User-provided image attachment paths or URLs to edit/use as references. Never select unrelated files. Model-specific limits are enforced; images are not truncated.'},
                     'mask_image':{'type':'string','maxLength':4096,'description':'Optional user-provided lossless PNG mask for the first reference, where supported.'}},
@@ -449,7 +509,7 @@ def register(ctx):
     def status(args, **kwargs):
         if not key_available():
             return json.dumps(failure('missing_FAL_KEY'))
-        return json.dumps(make_engine().recover(args.get('job_id'), wait_seconds=0))
+        return report(make_engine().recover(args.get('job_id'), wait_seconds=0))
     ctx.register_tool(name='fal_safe_status', toolset='fal_safe', handler=status, requires_env=['FAL_KEY'],
         description='Recover an existing FAL job without a new paid request.',
         schema={'name': 'fal_safe_status', 'description': 'Read an existing FAL job; never generates or charges again.',
@@ -469,6 +529,7 @@ def register(ctx):
     def enrich(snapshot):
         stack=preferences().stack(snapshot['session_id'])
         snapshot['stack']=stack[1]
+        snapshot['custom_ready']=bool(preferences().sets().get('custom'))
         if stack[1]:
             snapshot['effective_limit']=stack[0]['max_estimate_usd']
         snapshot['image_source']=source(data_directory(),snapshot['session_id'])

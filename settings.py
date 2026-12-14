@@ -92,8 +92,9 @@ class Preferences:
         with self.connect() as db:
             row = db.execute('SELECT value FROM stacks WHERE id=1').fetchone()
         if row:
-            return json.loads(row[0])
+            return {"custom":[],**json.loads(row[0])}
         groups = {k:list(v) for k,v in PHOTO_SETS.items()}
+        groups['custom']=[]
         groups['pro'].extend(SPECIAL.values())
         return groups
 
@@ -101,14 +102,16 @@ class Preferences:
         from .catalog import PHOTO_CAPS
         with self.connect() as db:
             row=db.execute('SELECT value FROM stacks WHERE id=2').fetchone()
-        return json.loads(row[0]) if row else dict(PHOTO_CAPS)
+        return {**PHOTO_CAPS,'custom':.03,**(json.loads(row[0]) if row else {})}
 
     def save_sets(self, groups, previous, limits=None, prior_limits=None):
         from .catalog import PHOTO_SETS, MODEL_BY_ID
         from .specialists import SPECIAL
-        if not isinstance(groups,dict) or set(groups)!=set(PHOTO_SETS):
+        if not isinstance(groups,dict) or set(groups)!=set(PHOTO_SETS)|{'custom'}:
             raise ValueError('invalid_sets')
-        for ids in groups.values():
+        for tier,ids in groups.items():
+            if tier=='custom' and ids==[]:
+                continue
             if (not isinstance(ids,list) or not all(isinstance(i,str) and
                     (i in MODEL_BY_ID or i in SPECIAL.values()) for i in ids)
                     or len(ids)!=len(set(ids)) or not any(i in MODEL_BY_ID for i in ids)):
@@ -116,7 +119,7 @@ class Preferences:
         with self.connect() as db:
             db.execute('BEGIN IMMEDIATE')
             if limits is not None:
-                if (not isinstance(limits,dict) or set(limits)!=set(PHOTO_SETS)
+                if (not isinstance(limits,dict) or set(limits)!=set(groups)
                         or any(type(v) not in (int,float) or not .001<=v<=10 for v in limits.values())):
                     raise ValueError('invalid_stack_limits')
                 if self.limits()!=prior_limits:
@@ -124,14 +127,17 @@ class Preferences:
                 db.execute('INSERT OR REPLACE INTO stacks VALUES (2,?)',(json.dumps(limits),))
             if self.sets()!=previous:
                 raise ValueError('sets_changed_reload')
+            if not groups['custom'] and db.execute("SELECT 1 FROM chat_stack WHERE tier='custom' LIMIT 1").fetchone():
+                raise ValueError('custom_set_in_use')
             db.execute('INSERT OR REPLACE INTO stacks VALUES (1,?)',(json.dumps(groups),))
 
     def choose_set(self, sid, tier):
         from .catalog import PHOTO_SETS
-        if not isinstance(tier,str) or tier not in PHOTO_SETS:
+        if not isinstance(tier,str) or tier not in self.sets() or not self.sets()[tier]:
             raise ValueError('invalid_tier')
         sid=canonical_session(sid)
-        self.journal.revoke_consent(sid)
+        with self.journal.connect() as db:
+            db.execute("UPDATE grants SET revision=revision+1, profile=CASE WHEN profile LIKE 'chat-v1:%' THEN profile END WHERE session=?",(sid,))
         with self.connect() as db:
             db.execute('INSERT OR REPLACE INTO chat_stack VALUES (?,?)',(sid,tier))
 
@@ -144,6 +150,8 @@ class Preferences:
             return saved,None,None
         tier=row[0]
         ids=self.sets()[tier]
+        if not ids:
+            return saved,tier,[]
         primary=next(i for i in ids if i in MODEL_BY_ID)
         return normalize_settings(dict(model=primary,max_estimate_usd=min(
             saved['max_estimate_usd'],self.limits()[tier]))),tier,ids
@@ -158,7 +166,7 @@ class Preferences:
         sid = canonical_session(session_id)
         return {'settings': self.effective(sid), 'defaults': self.defaults(),
                 'catalog': model_catalog(), 'key_configured': bool(self.key_available()),
-                'session_id': session_id, 'version': '1.3.2',
+                'session_id': session_id, 'version': '1.3.3',
                 'recovery_warning': ('Общие настройки восстановлены из безопасного снимка. Повторите сохранение общих настроек.'
                                      if self._recovery_defaults() is not None else None),
                 'consent': 'granted' if self.journal.consent_status(sid) else 'required'}

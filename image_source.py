@@ -14,6 +14,30 @@ def image_request(text):
         return True
     return bool(re.search(r'нарисуй|проиллюстрируй|(?:сказк|журнал|книг).{0,70}иллюстрац|сгенерируй.{0,90}(карт|изобр|фото|макет|облож|баннер|постер|иллюстрац|логотип)|(?:сделай|создай|подготовь|оформи).{0,70}(фотосес|карточк.{0,35}(товар|озон|ozon)|картинк|изображени|фото|обложк|постер|баннер|иллюстрац|логотип)|(?:generate|create|draw|render).{0,60}(image|photo|picture|poster|illustration|product card)',s,re.S))
 
+def image_intent(text,history):
+    if not isinstance(text,str):
+        return None
+    if re.fullmatch(r'(?i)\s*(?:повтори(?: запрос| ещё раз| еще раз)?|сделай ещё раз|repeat(?: the request)?|try again)[.!?\s]*',text):
+        for row in reversed((history or [])[-60:]):
+            if not isinstance(row,dict) or row.get('role')!='user':
+                continue
+            prior=row.get('content')
+            if isinstance(prior,list):
+                prior=' '.join(part.get('text','') for part in prior if isinstance(part,dict) and isinstance(part.get('text'),str))
+            if not isinstance(prior,str):
+                return None
+            if re.fullmatch(r'(?i)\s*(?:повтори(?: запрос)?|repeat)[.!?\s]*',prior):
+                continue
+            text=prior
+            break
+    if not image_request(text):
+        return None
+    if re.search(r'(?i)поменяй лица местами|обменяй лица|swap faces',text) and not re.search(
+            r'(?i)только одн|одну фот|коллаж|only one|one image',text):
+        return 'pair'
+    return 'image'
+
+
 def source(directory,session,value=None):
     sid=canonical_session(session)
     if value is not None and value not in ('chat','fal'):raise ValueError('invalid_image_source')
@@ -29,6 +53,8 @@ def source(directory,session,value=None):
 def guide(mode):
     if mode=='chat':
         return {'context':'Use only chat_image_generate for this image request with the current conversation provider. Include user attachments as reference_images. If unavailable, explain and stop. Never use FAL, another provider or a retry.'}
+    if mode=='pair':
+        return {'context':'Use fal_safe_generate ONCE with paired_edit=true and the two original reference_images in the original order. Write one symmetric instruction to apply the second face to the first photo while preserving background, lighting and pose. The tool automatically reverses the order for the second output. No model_id, no clarify, no extra calls. Display both separate results and price_summary. If incomplete, report how many succeeded and stop.'}
     if mode=='video':
         return {'context':'For this explicit short video request use fal_safe_generate with media=video and prompt only. Wan 580p 16:9, 81 frames. Clarify incompatible requests. No retries. Return the video URL.'}
     tool='chat_image_generate' if mode=='chat' else 'fal_safe_generate'

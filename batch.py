@@ -21,7 +21,7 @@ def run_batch(engine, items, settings, token, active, requested_resolution=None,
     total = Decimal(0)
     try:
         for i, (prompt, image) in enumerate(items):
-            refs = [image] if image else []
+            refs = image if isinstance(image,list) else ([image] if image else [])
             p = engine.prepare(prompt, settings=settings, images=refs, requested_resolution=requested_resolution, native=native)
             if 'error_type' in p:
                 return dict(p, index=i+1, inference_submitted=False)
@@ -71,10 +71,22 @@ def run_batch(engine, items, settings, token, active, requested_resolution=None,
         notice=warning+'Только для этой серии, лимиты не изменятся.\n'+notice
     if native:
         notice += '\n' + json.dumps(native,ensure_ascii=False)
+    scope=engine.budget.scope if engine.budget else None
+    if scope:
+        notice=scope[1]+notice.replace('Разрешить одну серию из','Текущая серия из').replace('Только для этой серии, лимиты не изменятся.', 'Лимиты не изменятся.')
+        if revision[0]==scope[0] and any(cost(q)>Decimal(str(limit)) for _,_,q in plans):
+            return failure('estimate_exceeds_local_limit',inference_submitted=False,**details)
     if len(notice) > 12000:
         return failure('batch_confirmation_too_long', inference_submitted=False)
-    if not active() or engine.consent(notice) != 'accept':
-        return failure('cost_consent_declined', inference_submitted=False,batch_total_usd=float(total),**details)
+    if not active():
+        return failure('batch_interrupted',inference_submitted=False)
+    if not scope or revision[0]!=scope[0]:
+        if engine.consent(notice)!='accept':
+            return failure('cost_consent_declined', inference_submitted=False,batch_total_usd=float(total),**details)
+        if scope:
+            if not active() or not engine.budget.active() or not engine.journal.grant_consent(engine.session,scope[0],revision[1]):
+                return failure('settings_changed_request_new_confirmation',inference_submitted=False)
+            revision=(scope[0],revision[1])
     results = []
     for index, (p, refs, quote) in enumerate(plans):
         if not active() or engine.journal.consent_state(engine.session) != revision:
