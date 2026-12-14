@@ -164,6 +164,20 @@ class Photo(unittest.TestCase):
         self.assertFalse(r['success'])
         self.assertFalse(self.posts())
 
+    def test_book_order_only(self):
+        policy=importlib.import_module(core.__package__+'.cost_policy')
+        self.e.budget=policy.Budget(.2,lambda:True,scope=('never','future'))
+        before=self.j.consent_state('photo')
+        for limit in [True,0,-1,.000001,float('nan')]:
+            result=batch.run_batch(self.e,self.items,self.s,'x',lambda:True,order_usd=limit)
+            self.assertEqual(result['error_type'],'batch_order_limit')
+        self.assertFalse(self.posts())
+        self.assertFalse(self.notices)
+        self.assertTrue(batch.run_batch(self.e,self.items,self.s,'y',lambda:True,order_usd=1)['success'])
+        self.assertEqual(before,self.j.consent_state('photo'))
+        self.assertEqual(len(self.notices),1)
+        self.assertNotIn('future',self.notices[0])
+
     def test_scope_and_two_results(self):
         policy=importlib.import_module(core.__package__+'.cost_policy')
         groups=dict(catalog.PHOTO_SETS,custom=[])

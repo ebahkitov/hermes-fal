@@ -13,7 +13,7 @@ from .publication import typography,wrap,star,copy_for
 
 
 def validate(spec):
-    if not isinstance(spec,dict) or set(spec)-{'title','style','characters','back','spine_mm','wrap_mm','activity'}:
+    if not isinstance(spec,dict) or set(spec)-{'title','style','characters','back','spine_mm','wrap_mm','activity','budget_usd'}:
         raise ValueError('invalid_book')
     for k in ('title','style','characters','back','activity'):
         v=spec.get(k,'')
@@ -21,6 +21,10 @@ def validate(spec):
             raise ValueError('invalid_book_text')
     if not spec.get('title','').strip():
         raise ValueError('book_title_required')
+    if 'budget_usd' in spec:
+        n=spec['budget_usd']
+        if type(n) not in (float,int) or not 0<n<=10000:
+            raise ValueError('invalid_book_budget')
     for field,limit in [('spine_mm',60),('wrap_mm',30)]:
         n=spec.get(field,0)
         if type(n) not in (int,float) or not 0<=n<=limit:

@@ -7,7 +7,7 @@ from .core import SafeError, failure
 from .studio import options, totals
 
 
-def run_batch(engine, items, settings, token, active, requested_resolution=None, native=None):
+def run_batch(engine, items, settings, token, active, requested_resolution=None, native=None, order_usd=None):
     if (not isinstance(token, str) or not token.strip() or len(token) > 512
             or not isinstance(items, list) or not 2 <= len(items) <= 12
             or settings.get('num_images') != 1):
@@ -54,6 +54,9 @@ def run_batch(engine, items, settings, token, active, requested_resolution=None,
             elif cost(peak)>Decimal(str(engine.budget.ceiling)):
                 return failure('estimate_exceeds_local_limit',inference_submitted=False,
                                ceiling_usd=engine.budget.ceiling,**breakdown(peak,limit))
+    if order_usd is not None:
+        if type(order_usd) not in (int,float) or not 0<order_usd<=10000 or total>Decimal(str(order_usd)):
+            return failure('batch_order_limit',inference_submitted=False,batch_total_usd=float(total))
     cap = options(engine.journal, engine.session)['cap']
     if cap is not None:
         with engine.journal.connect() as db:
@@ -71,7 +74,9 @@ def run_batch(engine, items, settings, token, active, requested_resolution=None,
         notice=warning+'Только для этой серии, лимиты не изменятся.\n'+notice
     if native:
         notice += '\n' + json.dumps(native,ensure_ascii=False)
-    scope=engine.budget.scope if engine.budget else None
+    scope=engine.budget.scope if engine.budget and order_usd is None else None
+    if order_usd is not None:
+        notice=f'Только эта серия. Лимит оценки ${order_usd:g}. Новое согласие на следующие запросы не сохраняется. Фактическое списание может отличаться.\n'+notice
     if scope:
         notice=scope[1]+notice.replace('Разрешить одну серию из','Текущая серия из').replace('Только для этой серии, лимиты не изменятся.', 'Лимиты не изменятся.')
         if revision[0]==scope[0] and any(cost(q)>Decimal(str(limit)) for _,_,q in plans):

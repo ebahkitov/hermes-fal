@@ -376,11 +376,12 @@ def register(ctx):
                         raise ValueError('invalid_batch_sources')
                     shared=prepare_references([args['character_reference']],task_id=kwargs.get('task_id'))[0][0]
                 items = [(args['prompt'], prepare_references([v], task_id=kwargs.get('task_id'))[0][0])
-                         if photos else (args['prompt'] + '\n' + v, shared) for v in values]
+                         if photos else ((v + '\n' + args['prompt']) if 'book' in args else (args['prompt'] + '\n' + v), shared) for v in values]
             except Exception:
                 return json.dumps(failure('invalid_batch_sources', inference_submitted=False))
             result=run_batch(engine,items,settings,request_token,active,
-                             args.get('requested_resolution'),native=custom)
+                             args.get('requested_resolution'),native=custom,
+                             order_usd=args.get('book',{}).get('budget_usd'))
             if 'book' in args and result.get('success'):
                 result['document']=book_result(dict(book=args['book'],pages=pages,jobs=[r['job_id'] for r in result['results']]),session)
                 result['display_hint']='Return block PDF, cover PDF, ZIP and revision. If export failed, reuse completed jobs via fal_safe_photo book. No paid retries.'
@@ -446,6 +447,7 @@ def register(ctx):
         'title':{'type':'string','maxLength':90},'style':{'type':'string','maxLength':2000},
         'characters':{'type':'string','maxLength':2000},'back':{'type':'string','maxLength':500},
         'activity':{'type':'string','maxLength':250},
+        'budget_usd':{'type':'number','exclusiveMinimum':0,'maximum':10000,'description':'Always include when the user gives a total budget for this book. Confirm only this order. No new chat grant.'},
         'spine_mm':{'type':'number','minimum':0,'maximum':60},
         'wrap_mm':{'type':'number','minimum':0,'maximum':30}},
         'description':'For print books include title, character and style notes, back blurb and optional activity. Only set binding sizes when provided. Outputs A5 block, cover PDF and ZIP.'}
