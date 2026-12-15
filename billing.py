@@ -29,8 +29,26 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-def _read_json(params, key, *, timeout=20):
-    request = urllib.request.Request(BILLING_URL + '?' + urllib.parse.urlencode(params, doseq=True),
+def balance(key):
+    if not key or not key.strip():
+        return dict(status='not_configured')
+    try:
+        info=_read_json({'expand':'credits'},key.strip(),account=True)
+        credits=info.get('credits')
+        if isinstance(credits,dict) and credits.get('currency')=='USD':
+            value=credits.get('current_balance')
+            if type(value) in (int,Decimal) and Decimal(value).is_finite() and abs(value)<10**15:
+                return dict(status='ok',balance_usd=str(value))
+    except _BillingFailure as exc:
+        return dict(status=exc.status)
+    except (ValueError,TypeError,ArithmeticError):
+        pass
+    return dict(status='invalid_response')
+
+
+def _read_json(params, key, *, timeout=20, account=False):
+    url='https://api.fal.ai/v1/account/billing' if account else BILLING_URL
+    request = urllib.request.Request(url + '?' + urllib.parse.urlencode(params, doseq=True),
         headers={'Authorization': 'Key ' + key, 'Accept': 'application/json'}, method='GET')
     try:
         with urllib.request.build_opener(NoRedirect()).open(request, timeout=timeout) as response:

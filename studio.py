@@ -33,15 +33,43 @@ def entries(db, sid):
             yield job, item
 
 
-def totals(db, sid):
+def profile_cap(db):
+    db.execute('CREATE TABLE IF NOT EXISTS profile_budget (id INTEGER PRIMARY KEY, cap REAL)')
+    row=db.execute('SELECT cap FROM profile_budget WHERE id=1').fetchone()
+    return row[0] if row else None
+
+
+def profile_summary(journal, change=None):
+    with journal.connect() as db:
+        db.execute('BEGIN IMMEDIATE')
+        cap=profile_cap(db)
+        if change is not None:
+            value=change['profile_cap']
+            if 'previous_cap' not in change or change['previous_cap']!=cap:
+                raise ValueError('sets_changed_reload')
+            if value is not None and (type(value) not in (int,float) or not math.isfinite(value) or not 0<=value<=10000):
+                raise ValueError('invalid_options')
+            db.execute('INSERT OR REPLACE INTO profile_budget VALUES (1,?)',(value,))
+            cap=value
+        recent=[]
+        daily,monthly=totals(db,None,recent)
+        return dict(cap=cap,today=float(daily),month=float(monthly),recent=recent)
+
+
+def totals(db, sid, recent=None):
     now = datetime.now(timezone.utc)
     start = now.replace(hour=0, minute=0, second=0, microsecond=0)
     month = start.replace(day=1).timestamp()
     daily = monthly = Decimal(0)
-    for _, item in entries(db, sid):
+    items=entries(db,sid) if sid is not None else (
+        (job,json.loads(raw)) for job,raw in db.execute('SELECT id,record FROM jobs ORDER BY rowid DESC'))
+    for _, item in items:
         if item.get('created_at', 0) >= month:
             q = item.get('quote', {})
             cost = Decimal(str(q.get('planning_usd', q.get('estimated_usd', 0))))
+            if recent is not None and len(recent)<12:
+                recent.append(dict(at=item['created_at'],model=item.get('model',''),usd=float(cost),
+                                   state=item.get('state','')))
             monthly += cost
             if item['created_at'] >= start.timestamp():
                 daily += cost
@@ -50,6 +78,9 @@ def totals(db, sid):
 
 def check_limit(db, record):
     # Called after insertion in the same IMMEDIATE transaction, including this job.
+    profile=profile_cap(db)
+    if profile is not None and totals(db,None)[1]>Decimal(str(profile)):
+        return False
     if not record.get('session'):
         return True
     cap = read_options(db, record['session'])['cap']

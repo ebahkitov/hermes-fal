@@ -10,7 +10,7 @@ const transformed = original
   .replace(/^import React,.*from 'react'\r?\n/m, '')
   .replace(/^import \{[\s\S]*?\} from '@hermes\/plugin-sdk'\r?\n/m, '')
   .replace('export default {', 'const plugin = {')
-  + '\nglobalThis.testApi = { RateCard, photoChoices, NativeControls, FalPanel, createSessionClient, createCatalogClient, quickModels, familyModels, createDraftPreview, billingView, modelSelectors, chooseModel, russianLabel, priceLabel, estimateLabel, validateValues, modelQualities, qualityLabel, qualityChoices, availableResolutions, availableRatios, availableCounts, availableFormats, imageSize, ratioLabel, resolutionLabel, FalPopover, nativeSettingsHref, FalSettingsPage, plugin };'
+  + '\nglobalThis.testApi = { matchesTool, StackEditor, RateCard, photoChoices, NativeControls, FalPanel, createSessionClient, createCatalogClient, quickModels, familyModels, createDraftPreview, billingView, modelSelectors, chooseModel, russianLabel, priceLabel, estimateLabel, validateValues, modelQualities, qualityLabel, qualityChoices, availableResolutions, availableRatios, availableCounts, availableFormats, imageSize, ratioLabel, resolutionLabel, FalPopover, nativeSettingsHref, FalSettingsPage, plugin };'
 
 function bridgeFixture() {
   const state = { session: 'chat-a', profile: 'default', connection: 'computer-a', epoch: 1, busy: {} }
@@ -148,7 +148,7 @@ test('catalog save rejects unsupported ids before RPC and discards stale respons
   assert.deepEqual(JSON.parse(JSON.stringify(fixture.calls[0])), { method: 'plugin.fal-safe.catalog.set', params: { enabled_ids: ['checked'] } })
 })
 
-test('settings controls preserve an unavailable favorite when another is checked and allow explicit removal', async () => {
+test('one stack editor, no favorites list, stale billing ignored', async () => {
   const savedHooks = { useState: sandbox.useState, useRef: sandbox.useRef, useEffect: sandbox.useEffect }
   const priorRequest = initial.bridge.request
   const state = [], refs = [], effects = [], calls = []
@@ -158,7 +158,9 @@ test('settings controls preserve an unavailable favorite when another is checked
     { id: 'existing', display: 'Existing', supported: false, reason: 'model_contract_unavailable' },
     { id: 'available', display: 'Available', supported: true },
     { id: 'unverified', display: 'Unverified', supported: false }
-  ], enabled_ids: ['existing'], billing_key_configured: false }
+  ], enabled_ids: ['existing'], billing_key_configured: false,
+    stacks:{economy:['available'],standard:['available'],pro:['available'],custom:[]},
+    choices:[{id:'available',label:'Available'}],limits:{economy:.03,standard:.1,pro:.5,custom:.03} }
   sandbox.useState = initialValue => {
     const index = stateIndex++
     if (!(index in state)) state[index] = initialValue
@@ -171,7 +173,7 @@ test('settings controls preserve an unavailable favorite when another is checked
     if (method === 'runtime.describe') return { capabilities: ['plugin-rpc-v1'] }
     if (method.endsWith('billing.get')) return holdBilling ? new Promise(resolve => { finishBilling = resolve })
       : { status: 'ok', cost_total: '0.04', currency: 'USD', matched_count: 1, requested_count: 1 }
-    if (method.endsWith('.set')) server = { ...server, enabled_ids: [...params.enabled_ids] }
+    if (method.endsWith('.set')) server = { ...server, stacks:params.stacks }
     return server
   }
   const render = () => { stateIndex = 0; refIndex = 0; return api.FalSettingsPage() }
@@ -184,22 +186,20 @@ test('settings controls preserve an unavailable favorite when another is checked
     await new Promise(setImmediate)
     let tree = render()
     assert.ok(allNodes(tree).some(node => node.props?.children?.some(child => typeof child === 'string' && child.includes('Ключ биллинга не добавлен'))))
-    assert.equal(input(tree, 'Existing').props.checked, true)
-    assert.equal(input(tree, 'Existing').props.disabled, false)
-    assert.equal(input(tree, 'Unverified').props.disabled, true)
-    assert.equal(save(tree).props.disabled, true)
-    assert.equal(allNodes(tree).some(node => node.props?.children?.includes('Проверить биллинг')), false)
-    input(tree, 'Available').props.onChange({ target: { checked: true } })
-    tree = render()
-    await save(tree).props.onClick()
-    assert.deepEqual(Array.from(server.enabled_ids), ['existing', 'available'])
-    tree = render()
-    input(tree, 'Existing').props.onChange({ target: { checked: false } })
-    tree = render()
-    assert.equal(input(tree, 'Existing').props.disabled, true)
-    await save(tree).props.onClick()
-    assert.deepEqual(Array.from(server.enabled_ids), ['available'])
-    assert.equal(calls.filter(call => call.method.endsWith('.set')).length, 2)
+    assert.equal(save(tree),undefined)
+    assert.equal(input(tree,'Existing'),undefined)
+    assert.equal(input(tree,'Available'),undefined)
+    assert.equal(allNodes(tree).filter(n=>n.type===api.StackEditor).length,1)
+    assert.equal(allNodes(tree).some(node=>node.props?.children?.includes('Проверить биллинг')),false)
+    const editor=allNodes(tree).find(n=>n.type===api.StackEditor)
+    await editor.props.onSave({...server.stacks,custom:['available']},server.limits)
+    assert.deepEqual(server.stacks.custom,['available'])
+    assert.deepEqual(server.enabled_ids,['existing'])
+    assert.equal(calls.filter(call=>call.method.endsWith('.set')).length,1)
+    assert.equal(api.matchesTool({operation:'inpaint',special:true},'mask',false),true)
+    assert.equal(api.matchesTool({operation:'layers',special:true},'upscale',true),false)
+    assert.equal(api.matchesTool({operation:'clarity',special:true},'upscale',false),true)
+    assert.equal(api.matchesTool({},'chosen',false),false)
     server = { ...server, billing_key_configured: true }
     const refresh = allNodes(render()).find(node => node.type === sandbox.Button && node.props.children[0] === 'Обновить каталог')
     refresh.props.onClick()

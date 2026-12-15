@@ -686,8 +686,12 @@ def register(ctx):
         from .specialists import LABELS
         result['stacks']=preferences().sets()
         result['limits']=preferences().limits()
-        result['choices']=[dict(id=r['id'],label=r['display']) for r in MODEL_CATALOG]+[
-            dict(id=e,label=LABELS[op],special=True) for op,e in SPECIAL.items()]
+        from .studio import profile_summary
+        result['usage']=profile_summary(Journal(data_directory()))
+        result['key_configured']=key_available()
+        result['choices']=[dict(id=r['id'],label=r['display'],edit=bool(r.get('edit_endpoint')),
+                                mask=bool(r.get('supports_mask'))) for r in MODEL_CATALOG]+[
+            dict(id=e,label=LABELS[op],special=True,operation=op) for op,e in SPECIAL.items()]
         return result
     def unit_rates(service,key):
         ids=set(SPECIAL.values())
@@ -717,6 +721,9 @@ def register(ctx):
         return with_sets(result)
     ctx.register_rpc('catalog.get',get_catalog)
     def set_catalog(params,**kwargs):
+        if 'profile_cap' in params:
+            from .studio import profile_summary
+            return {'usage':profile_summary(Journal(data_directory()),params)}
         if 'stacks' in params:
             preferences().save_sets(params['stacks'],params.get('previous'),params.get('limits'),params.get('prior_limits'))
             return get_catalog({})
@@ -729,6 +736,9 @@ def register(ctx):
         from datetime import datetime,timezone
         import time
         key=get_secret('FAL_BILLING_KEY') or ''
+        if params.get('balance_only') is True:
+            from .billing import balance
+            return balance(key)
         if not key:
             return {'status':'not_configured','events':[],'currency':'USD','cost_total':None,'billing_key_configured':False}
         journal=Journal(data_directory())

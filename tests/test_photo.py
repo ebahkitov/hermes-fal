@@ -124,6 +124,27 @@ class Photo(unittest.TestCase):
         self.assertEqual(self.e._submit(prepared,'new',refs,None)['error_type'],'price_changed_request_new_confirmation')
         self.assertEqual(len(self.posts()),1)
 
+    def test_profile_budget_is_atomic_and_separate_from_chat(self):
+        setcap=lambda old,new:studio.profile_summary(self.j,dict(previous_cap=old,profile_cap=new))
+        self.assertEqual(setcap(None,0)['cap'],0)
+        self.assertFalse(self.e.generate('test',settings=self.s,request_token='blocked')['success'])
+        self.assertEqual(self.posts(),[])
+        with self.assertRaises(ValueError):
+            setcap(None,1)
+        with self.assertRaises(ValueError):
+            setcap(0,-1)
+        setcap(0,.006)
+        self.assertTrue(self.e.generate('test',settings=self.s,request_token='approved')['success'])
+        other=core.Engine(self.c,self.j,lambda n:'accept','other')
+        self.assertFalse(other.generate('other',settings=self.s,request_token='second')['success'])
+        summary=studio.profile_summary(self.j)
+        self.assertEqual(summary['month'],.006)
+        self.assertEqual(len(summary['recent']),1)
+        self.assertNotIn('prompt',summary['recent'][0])
+        self.assertIsNone(studio.options(self.j,'other')['cap'])
+        self.assertIsNone(setcap(.006,None)['cap'])
+        self.assertTrue(other.generate('other',settings=self.s,request_token='third')['success'])
+
     def test_layer_consent(self):
         special=importlib.import_module(core.__package__+'.specialists')
         refs=['data:image/png;base64,AA==']

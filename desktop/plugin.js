@@ -216,6 +216,19 @@ function createCatalogClient(bridge, epoch) {
   }
   return {
     capture, current,
+    async cap(scope,profile_cap,previous_cap) {
+      check(scope)
+      const result=await requestScoped(bridge,scope,`plugin.${PLUGIN}.catalog.set`,{profile_cap,previous_cap},current)
+      check(scope)
+      if(!result?.usage)throw fault('invalid_snapshot')
+      return result.usage
+    },
+    async balance(scope) {
+      check(scope)
+      const result=await requestScoped(bridge,scope,`plugin.${PLUGIN}.billing.get`,{balance_only:true},current)
+      check(scope)
+      return result
+    },
     async billing(scope) {
       check(scope)
       const result = await requestScoped(bridge, scope, `plugin.${PLUGIN}.billing.get`, {}, current)
@@ -663,7 +676,18 @@ function RateCard({tariffs,id,special}){
         tariffs.edits?.[id]&&h('div',null,'Правка · '+priceLabel(tariffs.rates?.[tariffs.edits[id]])))))
 }
 const tierNames={economy:'Эконом',standard:'Средний',pro:'Топ',custom:'Пользовательский'}
+function matchesTool(row,filter,checked) {
+  if(filter==='chosen')return checked
+  if(filter==='create')return !row.special||['flux_pro','flux_max','ideogram','recraft'].includes(row.operation)
+  if(filter==='edit')return row.edit||['flux_pro_edit','flux_max_edit','ideogram','inpaint'].includes(row.operation)
+  if(filter==='mask')return row.mask||row.operation==='inpaint'
+  if(filter==='upscale')return ['upscale','clarity'].includes(row.operation)
+  if(filter==='layers')return row.operation==='layers'
+  return true
+}
+
 function StackEditor({snapshot,disabled,onSave,tariffs=null}) {
+  const [filter,setFilter]=useState('all')
   const [tier,setTier]=useState(requestedTier)
   const [query,setQuery]=useState('')
   const [groups,setGroups]=useState({custom:[],...snapshot.stacks})
@@ -674,14 +698,18 @@ function StackEditor({snapshot,disabled,onSave,tariffs=null}) {
   const choices=snapshot.choices
   const byId=new Map(choices.map(c=>[c.id,c]))
   const ids=groups[tier]
+  const visible=[...ids,...choices.map(c=>c.id).filter(id=>!ids.includes(id))].filter(id=>{
+    const row=byId.get(id)||{}
+    return matchesTool(row,filter,ids.includes(id))&&(id+' '+(row.label||'')).toLowerCase().includes(query.trim().toLowerCase())
+  })
   const valid=Object.entries(groups).every(([key,list])=>(key==="custom"&&!list.length)||list.some(id=>byId.has(id)&&!byId.get(id).special))
   const update=list=>setGroups({...groups,[tier]:list})
   return h('section',{style:{...studioStack,border:'1px solid var(--ui-stroke-secondary)',borderRadius:12,padding:14}},
-    h('strong',null,'Наборы моделей'),
+
     h('small',null,'Для моделей показана оценка за 1K, для инструментов — тариф за единицу. Итог зависит от запроса.'),
     h('div',{style:studioRow},...Object.entries(tierNames).map(([id,label])=>
       h(Button,{key:id,type:'button',size:'sm',variant:tier===id?'primary':'outline',disabled,
-        'aria-pressed':tier===id,onClick:()=>{setQuery('');setTier(id)}},label+' · '+groups[id].length))),
+        'aria-pressed':tier===id,onClick:()=>{setQuery('');setFilter('all');setTier(id)}},label+' · '+groups[id].length))),
     h('label',{style:studioStack},'Порог за запрос, USD · '+tierNames[tier],
       h('input',{key:tier,type:'text',inputMode:'decimal',disabled,value:limits[tier],
         style:{width:'100%',boxSizing:'border-box',padding:8,borderRadius:6,border:'1px solid var(--ui-stroke-secondary)'},
@@ -689,9 +717,15 @@ function StackEditor({snapshot,disabled,onSave,tariffs=null}) {
     !validPrices&&h('span',{role:'alert'},'Введите сумму от 0,001 до 10 USD для каждого набора.'),
     h('input',{type:'search',placeholder:'Поиск модели',value:query,'aria-label':'Поиск модели',onChange:e=>setQuery(e.target.value),
         style:{padding:'8px 12px',borderRadius:12,border:'1px solid var(--ui-stroke-secondary)',background:'var(--ui-bg-secondary)',color:'inherit',width:'100%',boxSizing:'border-box'}}),
-    h('small',null,'Фото и серии · доступ владельцу FAL. Копии сохраняются локально. Для разовой серии укажите бюджет в чате.'),
+    h('div',{style:studioRow},
+      h('select',{'aria-label':'Фильтр по возможностям',disabled,value:filter,onChange:e=>setFilter(e.target.value),
+        style:{flex:'1 1 160px',padding:7,borderRadius:9,background:'var(--ui-bg-secondary)',color:'inherit'}},
+        ...Object.entries({all:'Все возможности',chosen:'Только выбранные',create:'Создание',edit:'Правка фото',mask:'По маске',upscale:'Увеличение',layers:'Слои'})
+          .map(([value,label])=>h('option',{key:value,value},label))),
+      h('small',null,'Найдено · '+visible.length)),
     h('small',null,'Первая совместимая модель имеет приоритет. Добавьте хотя бы одну модель генерации. Пустой пользовательский набор отключён.'),
-    ...[...ids,...choices.map(c=>c.id).filter(id=>!ids.includes(id))].filter(id=>(id+' '+(byId.get(id)?.label||'')).toLowerCase().includes(query.trim().toLowerCase())).map(id=>{
+    !visible.length&&h('small',{role:'status'},'Совпадений нет. Измените поиск или фильтр.'),
+    h('div',{style:{maxHeight:'min(46vh, 500px)',overflowY:'auto',minWidth:0}},...visible.map(id=>{
       const checked=ids.includes(id),row=byId.get(id)
       return h('div',{key:id,style:{...studioRow,justifyContent:'space-between',padding:'6px 10px',borderRadius:12,background:checked?'var(--ui-bg-secondary, #edf2fb)':'transparent'}},
         h('div',{style:{display:'grid',gap:3,flex:'1 1 210px',minWidth:0,overflowWrap:'anywhere'}},
@@ -699,7 +733,7 @@ function StackEditor({snapshot,disabled,onSave,tariffs=null}) {
           onChange:()=>update(checked?ids.filter(x=>x!==id):[...ids,id])}),' ',row?.label||id),
         h(RateCard,{tariffs,id,special:row?.special})),
         checked&&!row?.special&&id!==ids[0]?h('button',{type:'button',disabled,title:'На первое место','aria-label':'На первое место',onClick:()=>update([id,...ids.filter(x=>x!==id)]),style:{background:'transparent',color:'var(--ui-accent,#3478ce)',cursor:'pointer',border:0,fontSize:13,padding:6}},'↑ Приоритет'):null)
-    }),
+    })),
     !valid&&h('span',{role:'alert'},'Добавьте модель генерации в каждый набор.'),
     studioButton('Сохранить наборы',()=>onSave(groups,prices),disabled||!valid||!validPrices||(JSON.stringify(groups)===JSON.stringify({custom:[],...snapshot.stacks})&&JSON.stringify(prices)===JSON.stringify(defaults))))
 }
@@ -843,7 +877,9 @@ function FalSettingsPage() {
   const gateway = useValue(host.state.gateway)
   const epoch = useGatewayActivationEpoch()
   const [snapshot, setSnapshot] = useState(null)
-  const [enabledIds, setEnabledIds] = useState([])
+  const [balance,setBalance]=useState('')
+  const [balanceBusy,setBalanceBusy]=useState(false)
+  const [cap,setCap]=useState('')
   const [pending, setPending] = useState(false)
   const [error, setError] = useState('')
   const [message, setMessage] = useState('')
@@ -859,7 +895,8 @@ function FalSettingsPage() {
     const scope = catalogApi.capture()
     const ownTicket = ++ticket.current
     lock.current = true
-    loadedScope.current = null
+    setBalance('')
+    setBalanceBusy(false)
     billingTicket.current += 1
     billingLock.current = false
     setBilling(null)
@@ -871,7 +908,7 @@ function FalSettingsPage() {
       const result = await catalogApi.load(scope, refresh)
       if (ownTicket !== ticket.current || !catalogApi.current(scope)) return
       setSnapshot(result)
-      setEnabledIds([...result.enabled_ids])
+      if(!refresh||!snapshot)setCap(String(result.usage?.cap??''))
       setTariffs(null)
       const showRates=data=>{
         if(loadedScope.current===scope && catalogApi.current(scope)) setTariffs(data||{})
@@ -886,11 +923,11 @@ function FalSettingsPage() {
   }
   useEffect(() => {
     setSnapshot(null)
-    setEnabledIds([])
+    loadedScope.current=null
     void load()
     return () => { ticket.current += 1; billingTicket.current += 1; loadedScope.current = null }
   }, [profile, connection, gateway, epoch])
-  const save = async (groups=null,limits=null) => {
+  const save = async (groups,limits) => {
     const scope = loadedScope.current
     if (lock.current || !snapshot || !catalogApi.current(scope)) return
     const ownTicket = ++ticket.current
@@ -899,11 +936,10 @@ function FalSettingsPage() {
     setError('')
     setMessage('')
     try {
-      const result = groups ? await catalogApi.stacks(scope,groups,snapshot.stacks,limits,snapshot.limits) : await catalogApi.save(scope, enabledIds, snapshot.models, snapshot.enabled_ids)
+      const result = await catalogApi.stacks(scope,groups,snapshot.stacks,limits,snapshot.limits)
       if (ownTicket !== ticket.current || !catalogApi.current(scope)) return
       setSnapshot(result)
-      setEnabledIds([...result.enabled_ids])
-      setMessage(groups?'Наборы сохранены.':'Избранное сохранено.')
+      setMessage('Наборы сохранены.')
     } catch (problem) {
       if (ownTicket === ticket.current && catalogApi.current(scope) && problem?.code !== 'stale') setError(friendlyError(problem, true))
     } finally {
@@ -931,17 +967,73 @@ function FalSettingsPage() {
     }
   }
   const billingDisplay = billing && catalogApi.current(billing.scope) ? billingView(billing.result) : null
-  const enabled = new Set(enabledIds)
-  const dirty = ready && [...new Set(snapshot.enabled_ids)].sort().join('\n') !== [...enabled].sort().join('\n')
-  return h('section', { 'aria-label': 'Настройки FAL', style: { maxWidth: 960, margin: '0 auto', padding: 20, display: 'flex', flexDirection: 'column', gap: 16 } },
-    h('h2', { style: { margin: 0 } }, 'FAL — изображения'),
-    h('p', { style: { margin: 0, color: 'var(--ui-text-secondary)' } },
-      'Выберите состав наборов для этого профиля. В чате достаточно нажать название набора и описать задачу. Избранное в каталоге хранится отдельно.'),
-    ready && snapshot?.stacks && h(StackEditor,{key:JSON.stringify([profile,connection,epoch,snapshot.stacks,snapshot.limits]),snapshot,tariffs,disabled:pending||dirty,onSave:save}),
-    h('div', { style: { display: 'flex', flexDirection: 'column', gap: 8, padding: 14, border: '1px solid var(--ui-stroke-secondary)', borderRadius: 8 } },
-      h('strong', {}, 'Ключ для проверки цен'),
-      h('span', { role: 'status', style: { color: 'var(--ui-text-secondary)', fontSize: 12 } }, !snapshot ? 'Проверяем настройку…'
-        : snapshot.billing_key_configured === true ? 'Ключ биллинга добавлен.' : 'Ключ биллинга не добавлен. Укажите его в защищённых настройках для проверки цен.'),
+  const checkBalance=async()=>{
+    const scope=loadedScope.current
+    if(!ready||balanceBusy||lock.current||!snapshot.billing_key_configured)return
+    const seq=ticket.current
+    setBalanceBusy(true)
+    try{
+      const data=await catalogApi.balance(scope)
+      if(seq===ticket.current&&catalogApi.current(scope))setBalance(data?.status==='ok'&&typeof data.balance_usd==='string'&&Number.isFinite(Number(data.balance_usd))&&data.balance_usd.trim()
+        ?'Баланс FAL · $'+data.balance_usd.replace('.',','):'Баланс недоступен. Проверьте права ключа биллинга.')
+    }catch{if(seq===ticket.current&&catalogApi.current(scope))setBalance('Баланс недоступен.')}
+    finally{if(seq===ticket.current&&catalogApi.current(scope))setBalanceBusy(false)}
+  }
+  const usage=ready?snapshot.usage:null
+  const raw=cap.trim().replace(',','.')
+  const amount=raw===''?null:Number(raw)
+  const valid=amount===null||(/^(?:[0-9]+(?:[.][0-9]+)?|[.][0-9]+)$/.test(raw)&&amount<=10000)
+  const saveCap=async()=>{
+    if(!ready||lock.current||!usage||!valid||balanceBusy)return
+    const scope=loadedScope.current,seq=++ticket.current
+    lock.current=true
+    setPending(true);setError('');setMessage('')
+    try{
+      const result=await catalogApi.cap(scope,amount,usage.cap)
+      if(seq!==ticket.current||!catalogApi.current(scope))return
+      setSnapshot({...snapshot,usage:result});setCap(String(result.cap??''));setMessage('Бюджет сохранён.')
+    }catch{if(seq===ticket.current&&catalogApi.current(scope))setError('Не удалось сохранить бюджет. Обновите данные.')}
+    finally{if(seq===ticket.current&&catalogApi.current(scope)){lock.current=false;setPending(false)}}
+  }
+  const panel={...studioStack,border:'1px solid var(--ui-stroke-secondary)',borderRadius:14,padding:14}
+  const money=n=>Number.isFinite(n)?'$'+n.toLocaleString('ru-RU',{maximumFractionDigits:8}):'—'
+  return h('section',{'aria-label':'Настройки FAL',style:{...studioStack,maxWidth:840,margin:'0 auto',padding:16}},
+    h('h2',{style:{margin:0}},'FAL — изображения'),
+    h('section',{style:panel},
+      h('strong',null,'Подключение'),
+      h('div',{style:studioRow},
+        h('span',null,!ready?'Проверяем настройку…':snapshot.key_configured?'Ключ FAL добавлен.':'Добавьте ключ FAL.'),
+        h('span',null,!ready?'':snapshot.billing_key_configured?'Ключ биллинга добавлен.':'Ключ биллинга не добавлен.')),
+      h('div',{style:studioRow},
+        studioButton('Ключи и параметры',()=>host.navigate(nativeSettingsHref(catalogApi.capture().profile))),
+        snapshot?.billing_key_configured&&studioButton(balanceBusy?'Проверяем…':'Проверить баланс',checkBalance,!ready||pending||balanceBusy)),
+      balance&&h('span',{role:'status'},balance),
+      ready&&snapshot.key_configured&&h('small',{role:'status'},!tariffs?'Проверяем соединение…':
+        Object.keys(tariffs.rates||{}).length?'Соединение с FAL проверено по тарифам.':'Тарифы не получены. Проверьте подключение и ключ FAL.')),
+    h('div',{style:{...studioRow,justifyContent:'space-between',marginTop:8}},
+      h('strong',null,'Наборы моделей'),
+      h(Button,{type:'button',size:'sm',variant:'outline',disabled:pending||balanceBusy,onClick:()=>{if(!lock.current)void load(true)}},'Обновить каталог')),
+    pending&&h('small',{role:'status'},'Обновляем данные…'),
+    error&&h('span',{role:'alert'},error),
+    message&&h('span',{role:'status'},message),
+
+    ready&&snapshot.stacks&&h(StackEditor,{key:JSON.stringify([profile,connection,epoch,snapshot.stacks,snapshot.limits]),snapshot,tariffs,disabled:pending||balanceBusy,onSave:save}),
+    h('section',{style:panel},
+      h('strong',null,'Расходы профиля'),
+      usage&&h('div',{style:studioStack},
+        h('div',{style:studioRow},h('strong',null,'Сегодня · '+money(usage.today)),h('strong',null,'За месяц · '+money(usage.month))),
+        h('small',null,'Плановые суммы с резервом по всем чатам профиля. Периоды по UTC.'),
+        h('label',{style:studioRow},'Месячный лимит, USD',
+          h('input',{type:'text',inputMode:'decimal',value:cap,disabled:pending,placeholder:'Без лимита',style:{maxWidth:125,padding:6,borderRadius:8},
+            onChange:e=>setCap(e.target.value)})),
+        h('small',null,'Пустое поле снимает лимит. Ноль блокирует новые платные запросы. Лимиты чатов сохраняются.'),
+        !valid&&h('small',{role:'alert'},'Введите число от 0 до 10 000.'),
+        studioButton('Сохранить бюджет',saveCap,pending||balanceBusy||!valid||amount===usage.cap),
+        h('details',null,h('summary',{style:{cursor:'pointer'}},'Последние операции за месяц'),
+          !usage.recent.length&&h('p',null,'Операций пока нет.'),
+          ...usage.recent.map((row,i)=>h('div',{key:i,style:{...studioRow,paddingBlock:5,overflowWrap:'anywhere'}},
+            new Date(row.at*1000).toLocaleString('ru-RU',{timeZone:'UTC'})+' · '+row.model+' · '+({COMPLETED:'Готово',FAILED:'Ошибка',SUBMITTING:'Отправка',PENDING:'В очереди'}[row.state]||row.state)+' · '+money(row.usd))))),
+      h('small',null,'Подтверждённые списания FAL · до 50 запросов за последние 30 дней.'),
       snapshot?.billing_key_configured === true ? h(Button, { type: 'button', size: 'sm', variant: 'outline',
         disabled: billingPending || !ready, onClick: checkBilling, style: { alignSelf: 'flex-start' } },
         billingPending ? 'Проверяем списания…' : billing ? 'Обновить списания' : 'Проверить биллинг') : null,
@@ -949,39 +1041,7 @@ function FalSettingsPage() {
         h('span', {}, billingDisplay.label),
         billingDisplay.amount ? h('strong', {}, billingDisplay.amount) : null,
         billingDisplay.detail ? h('span', { style: { color: 'var(--ui-text-secondary)' } }, billingDisplay.detail) : null) : null,
-      h(Button, { type: 'button', size: 'sm', variant: 'outline', onClick: () => host.navigate(nativeSettingsHref(catalogApi.capture().profile)),
-        style: { alignSelf: 'flex-start' } }, 'Настроить ключи FAL')),
-    h('div', { style: { display: 'flex', flexWrap: 'wrap', gap: 8 } },
-      h(Button, { type: 'button', size: 'sm', onClick: ()=>save(), disabled: pending || !ready || !dirty }, 'Сохранить избранное'),
-      h(Button, { type: 'button', size: 'sm', variant: 'outline', disabled: pending, onClick: () => { if (!lock.current) void load(true) } }, 'Обновить каталог'),
-      h(Button, { type: 'button', size: 'sm', variant: 'outline', onClick: () => host.navigate(nativeSettingsHref(catalogApi.capture().profile)) }, 'Ключ и общие параметры')),
-    pending ? h('p', { role: 'status', style: { margin: 0 } }, 'Загружаем настройки…') : null,
-    error ? h('p', { role: 'alert', style: { margin: 0 } }, error) : null,
-    message ? h('p', { role: 'status', style: { margin: 0 } }, message) : null,
-    snapshot?.stale || snapshot?.error ? h('p', { role: 'status', style: { margin: 0, color: 'var(--ui-text-secondary)' } }, 'Каталог устарел или временно недоступен. Обновите его перед выбором моделей; запуск изображения здесь не выполняется.') : null,
-    snapshot?.updated_at ? h('span', { style: { color: 'var(--ui-text-tertiary)', fontSize: 12 } }, `Каталог обновлён: ${new Date(snapshot.updated_at * 1000).toLocaleString('ru-RU')}`) : null,
-    h('div', { style: { display: 'flex', flexDirection: 'column', gap: 10 } },
-      ...(snapshot?.models || []).map(model => h('label', { key: model.id, style: { display: 'flex', alignItems: 'flex-start', gap: 12, padding: 14, border: '1px solid var(--ui-stroke-secondary)', borderRadius: 8 } },
-        h('input', { type: 'checkbox', checked: enabled.has(model.id), disabled: pending || !ready || (model.supported !== true && !enabled.has(model.id)),
-          'aria-label': `Добавить ${model.display || model.id} в избранное`,
-          onChange: event => {
-            const checked = event.target.checked
-            if (pending || lock.current || !catalogApi.current(loadedScope.current) ||
-                (model.supported !== true && (checked || !enabled.has(model.id)))) return
-            setEnabledIds(previous => checked ? [...new Set([...previous, model.id])] : previous.filter(id => id !== model.id))
-            setMessage('')
-          }, style: { marginTop: 4, flexShrink: 0 } }),
-        h('div', { style: { display: 'flex', flexDirection: 'column', gap: 4, minWidth: 0, overflowWrap: 'anywhere' } },
-          h('strong', {}, model.display || model.id),
-          h('span', { style: { fontSize: 12, color: 'var(--ui-text-secondary)' } }, model.family || 'Изображения'),
-          h('strong', {}, `${estimateLabel(model.price_preview)}${model.price_preview ? ' за 1 картинку (минимальные настройки)' : ''}`),
-          model.price_preview?.settings_label ? h('span', { style: { fontSize: 12, color: 'var(--ui-text-secondary)' } }, russianLabel(model.price_preview.settings_label)) : null,
-          model.prices ? h('details', {}, h('summary', { style: { cursor: 'pointer', fontSize: 12 } }, 'Расчёт тарифа'),
-            h('span', { style: { fontSize: 12, color: 'var(--ui-text-secondary)' } }, priceLabel(model.prices))) : null,
-          h('span', { style: { fontSize: 12, color: 'var(--ui-text-secondary)' } }, 'Оценка: зависит от качества, размера и числа картинок. Перед запуском потребуется подтверждение расходов.'),
-          model.supported !== true ? h('span', { style: { fontSize: 12, color: 'var(--ui-text-secondary)' } }, model.reason ? russianLabel(model.reason) : 'Поддержка этой модели ещё не проверена.') : null,
-          model.supported !== true && enabled.has(model.id) ? h('span', { style: { fontSize: 12, color: 'var(--ui-text-secondary)' } }, 'Выбрана ранее. Можно убрать из избранного; запуск пока недоступен.') : null)))),
-    snapshot && !snapshot.models.length ? h('p', {}, 'Каталог пока пуст. Обновите его или проверьте подключение в общих настройках.') : null)
+      null))
 }
 
 export default {

@@ -33,6 +33,18 @@ def page(events, *, more=False, cursor=None):
     return {'billing_events':events,'has_more':more,'next_cursor':cursor}
 
 
+class BalanceTests(unittest.TestCase):
+    def test_credit_balance_is_not_cost(self):
+        for value,want in [(0,'0'),(Decimal('0.075'),'0.075'),(None,None),(True,None)]:
+            with patch.object(billing,'_read_json',return_value={'credits':{'current_balance':value,'currency':'USD'}}) as read:
+                result=billing.balance(KEY)
+                self.assertEqual(result.get('balance_usd'),want)
+                read.assert_called_once_with({'expand':'credits'},KEY,account=True)
+        self.assertEqual(billing.balance('')['status'],'not_configured')
+        with patch.object(billing,'_read_json',side_effect=billing._BillingFailure('permission_denied')):
+            self.assertEqual(billing.balance(KEY),{'status':'permission_denied'})
+
+
 class FetchFixture:
     def __init__(self, pages):
         self.pages = list(pages)
