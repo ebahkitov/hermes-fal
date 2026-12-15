@@ -243,7 +243,8 @@ def register(ctx):
         'reference_images':{'type':'array','maxItems':16,'items':{'type':'string'}}},'required':['prompt']}})
 
     def report(result):
-        from .cost_policy import price_summary
+        from .cost_policy import price_summary, describe_results, receipts
+        describe_results(result)
         def read(ids):
             from .billing import BillingClient, _read_json
             from datetime import datetime,timezone,timedelta
@@ -251,8 +252,8 @@ def register(ctx):
             if not key:
                 return {}
             now=datetime.now(timezone.utc)
-            return BillingClient(key,fetch=lambda p,k:_read_json(p,k,timeout=3),max_pages=1).read(ids,(now-timedelta(days=1)).isoformat(),now.isoformat())
-        price_summary(result,read)
+            return BillingClient(key,fetch=lambda p,k:_read_json(p,k,timeout=3),max_pages=1).read(ids,(now-timedelta(days=30)).isoformat(),now.isoformat())
+        price_summary(result,lambda ids: receipts(Journal(data_directory()),chat_identity(),ids,read))
         local=[path for row in result.get('results',[result]) for path in row.get('local_files',[])]
         if local:
             result['display_hint']=result.get('display_hint','')+' Show local_files paths only, do not fetch or expose owner-only CDN URLs.'
@@ -272,6 +273,9 @@ def register(ctx):
             request_token = _approval_tool_call_id.get() or None
         except (ImportError, AttributeError):
             request_token = None
+        preview = args.get('quote_only',False)
+        if type(preview) is not bool or (preview and set(args)-{'quote_only','prompt','model_id','requested_resolution','reference_images','mask_image','markup_image','native'}):
+            return json.dumps(failure('invalid_single_image_preview',inference_submitted=False))
         if args.get('media', 'image') == 'video':
             if set(args) - {'prompt', 'media'}:
                 return json.dumps(failure('video_text_only', inference_submitted=False))
@@ -392,7 +396,7 @@ def register(ctx):
                     and (not outside or one_time_available(group,members,preferences().sets(),endpoint))
                     and preferences().stack(session)==(saved_settings,group,members)
                     and (not group or preferences().effective(session)['max_estimate_usd']==ceiling))
-        if group and request_token:
+        if group and request_token and not preview:
             from .cost_policy import Budget
             alternatives=[]
             if not (operation or custom or 'model_id' in args or args.get('markup_image')):
@@ -401,6 +405,13 @@ def register(ctx):
                         alternatives.append(select(saved_settings,row['model_id'],requirements['references'],requirements['mask'],
                                                    False,requirements['requested_resolution'],members))
             engine.budget=Budget(ceiling,active,tuple(alternatives),args.get('requested_resolution'),grant)
+        def finish(result):
+            if (not operation and group and result.get('inference_submitted') is False
+                    and str(result.get('error_type','')).startswith(('estimate_', 'pricing_','batch_price'))):
+                result['alternatives']=[row for row in plan(saved_settings,requirements,members,group)['options']
+                                        if row['model_id']!=settings['model']]
+                result['display_hint']='Candidates match basic inputs only. Check native controls and quote_only before offering one. Never silently change a named model.'
+            return report(result)
         if 'batch_images' in args or 'series_prompts' in args:
             from .batch import run_batch
             keys = set(args) - {'character_reference','model_id','prompt', 'media', 'requested_resolution','pdf','native','pages','book','scene_sources','scene_ratios','order_usd'}
@@ -434,7 +445,7 @@ def register(ctx):
                 result['display_hint']='Return block PDF, cover PDF, ZIP and revision. If export failed, reuse completed jobs via fal_safe_photo book. No paid retries.'
             elif pdf:
                 attach(result,Journal(data_directory()),session,pages)
-            return report(result)
+            return finish(result)
         extra={'native':custom} if custom else {}
         markup=args.get('markup_image')
         if markup and (args.get('mask_image') or not args.get('reference_images')):
@@ -449,6 +460,18 @@ def register(ctx):
                     extra['markup']=mask
             except Exception:
                 return json.dumps(failure('reference_image_unavailable_or_unsafe',inference_submitted=False))
+        if preview:
+            prepared=engine.prepare(args.get('prompt'),settings=settings,
+                                    requested_resolution=args.get('requested_resolution'),**extra)
+            if 'error_type' in prepared:
+                return finish(dict(prepared,inference_submitted=False))
+            try:
+                quote=engine.client.quote(dict(prepared['payload'],sync_mode=False),model=prepared['model'],max_estimate_usd=10)
+                from .routing import geometry_notice
+                return finish(dict(success=True,quote=quote,model=prepared['model'],inference_submitted=False,
+                                   size_notice=geometry_notice(prepared['model']),limit_usd=settings['max_estimate_usd']))
+            except SafeError as exc:
+                return finish(failure(str(exc),inference_submitted=False))
         if pair:
             from .batch import run_batch
             refs=extra['images']
@@ -462,7 +485,7 @@ def register(ctx):
                              args.get('requested_resolution'),native=custom)
             if pdf:
                 attach(result,engine.journal,session,pages)
-            return report(result)
+            return finish(result)
         if operation:
             try:
                 refs=extra.get('images',[])
@@ -484,7 +507,7 @@ def register(ctx):
                 result['display_hint']='Show the image and clearly explain that FAL returned a different pixel size than requested. Do not retry automatically.'
         if pdf:
             attach(result,Journal(data_directory()),session,pages)
-        return report(result)
+        return finish(result)
 
     from .specialists import SPECIAL
     # Existing integrations can still recover older exports. Keep them out of model discovery.
@@ -565,6 +588,7 @@ def register(ctx):
                 'description': 'For explicit video requests use media=video with prompt only. Otherwise generate or edit images using saved FAL settings for THIS chat. Include reference_images ONLY from images explicitly attached/identified by the user for this request. Safety always ON. The plugin handles spending consent in this chat. No separate clarification about price or switching stacks. Use paired_edit=true for a two-way swap. No hidden retries: use fal_safe_status. Use fal_safe_photo capabilities for controls. Use inventory to select active tools for the task. Send only visual instructions. Display images without technical captions.',
                 'parameters': {'type': 'object', 'properties': {
                     'prompt': {'type': 'string', 'minLength': 1, 'maxLength': 4000},
+                    'quote_only': {'type':'boolean','description':'True for a single base model price preview only. No inference. Authorized references may be uploaded privately to FAL.'},
                     'media': {'type':'string','enum':['image','video'],
                               'description':'Default image. Only for explicit text-to-video requests use video (Wan, 580p, 16:9, 81 frames, prompt only).'},
                     'model_id': {'type':'string','description':'Choose an active model for required controls or respect the named model. Omit for automatic selection. Never retry.'},
@@ -594,12 +618,21 @@ def register(ctx):
     def status(args, **kwargs):
         if not key_available():
             return json.dumps(failure('missing_FAL_KEY'))
-        return report(make_engine().recover(args.get('job_id'), wait_seconds=0))
+        if set(args)=={'job_id'}:
+            return report(make_engine().recover(args['job_id'], wait_seconds=0))
+        ids=args.get('job_ids')
+        if (set(args)!={'job_ids'} or not isinstance(ids,list) or not 1<=len(ids)<=12
+                or not all(isinstance(v,str) for v in ids) or len(set(ids))!=len(ids)):
+            return json.dumps(failure('invalid_job_ids'))
+        engine=make_engine()
+        rows=[engine.recover(v,wait_seconds=0) for v in ids]
+        return report(dict(success=all(r.get('success') for r in rows),results=rows))
     ctx.register_tool(name='fal_safe_status', toolset='fal_safe', handler=status, requires_env=['FAL_KEY'],
         description='Recover an existing FAL job without a new paid request.',
         schema={'name': 'fal_safe_status', 'description': 'Read an existing FAL job; never generates or charges again.',
-                'parameters': {'type': 'object', 'properties': {'job_id': {'type': 'string'}},
-                               'required': ['job_id'], 'additionalProperties': False}})
+                'parameters': {'type': 'object', 'properties': {'job_id': {'type': 'string'},
+                               'job_ids': {'type':'array','items':{'type':'string'},'minItems':1,'maxItems':12,'uniqueItems':True}},
+                               'oneOf':[{'required':['job_id']},{'required':['job_ids']}], 'additionalProperties': False}})
 
     def studio(params, *, session_id, **kwargs):
         from .studio import run

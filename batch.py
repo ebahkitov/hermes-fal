@@ -86,6 +86,9 @@ def run_batch(engine, items, settings, token, active, requested_resolution=None,
     notice = (f"Разрешить одну серию из {len(plans)} операций? Резерв {total} USD. "
               f"{settings['quality']} · {settings['output_format']} · по 1 результату · фильтр включён. "
               "Это оценка. Остановка при первой ошибке. Автоповтора нет.\n" + '\n'.join(summary))
+    from .routing import geometry_notice
+    if any(geometry_notice(p['model']) for p,_,_ in plans):
+        notice+='\nРазмер результата может отличаться от запроса. Сверьте размеры после получения.'
     if warning:
         notice=warning+'Только для этой серии, лимиты не изменятся.\n'+notice
     if native:

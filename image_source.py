@@ -65,7 +65,7 @@ def guide(mode):
         'The chat handles project files, writing, layout and packaging separately. '
         'Use series_prompts for independent images, scene_sources for their references and order_usd '
         'for the remaining authorized series limit. Return results and price_summary. '
-        'No retries. Use fal_safe_status for pending jobs. Never claim unperformed review.')}
+        'No retries. Use fal_safe_status for pending jobs and unconfirmed charges (job_ids). Report billed_usd only once per job. On estimate errors offer compatible alternatives without silently switching. Never claim unperformed review.')}
 
 
 def choose(lookup, count, preferred):

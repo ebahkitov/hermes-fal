@@ -108,18 +108,31 @@ def input_estimate(endpoint, key, payload):
     result=estimate_items([{'endpoint_id':endpoint,'input':payload}],key)
     try:
         items=result.get('items')
-        if (result.get('currency')!='USD' or result.get('status')!='complete'
-                or not isinstance(items,list) or len(items)!=1):
-            raise ValueError('incomplete')
+        if result.get('currency')!='USD' or not isinstance(items,list) or len(items)!=1:
+            raise PreflightError('estimate_invalid_envelope')
         item=items[0]
-        if item.get('endpoint_id')!=endpoint or item.get('status')!='complete' or item.get('error') or item.get('warnings'):
-            raise ValueError('incomplete_item')
+        if item.get('endpoint_id')!=endpoint:
+            raise PreflightError('estimate_endpoint_mismatch')
+        if item.get('error'):
+            code=item['error'].get('type') if isinstance(item['error'],dict) else None
+            if code in ('invalid_input','not_supported','endpoint_not_found','quantity_unavailable','estimate_unavailable'):
+                raise PreflightError('estimate_'+code if code!='estimate_unavailable' else code)
+            raise PreflightError('estimate_item_error')
+        for entry in (result,item):
+            warnings=entry.get('warnings') or []
+            if warnings:
+                if isinstance(warnings,list) and any(isinstance(w,dict) and w.get('type')=='quantity_unavailable' for w in warnings):
+                    raise PreflightError('estimate_quantity_unavailable')
+                raise PreflightError('estimate_warning')
+        for entry in (result,item):
+            if entry.get('status')!='complete':
+                raise PreflightError('estimate_partial' if entry.get('status')=='partial' else 'estimate_unavailable')
         cost=Decimal(item['cost_subtotal'])
         if not cost.is_finite() or cost<0:
             raise ValueError('invalid_cost')
         components=item.get('per_request',{}).get('components')
         if not isinstance(components,list) or not components:
-            raise ValueError('missing_tariff')
+            raise PreflightError('estimate_missing_tariff')
         rates=[]
         for component in components:
             rate=Decimal(component['rate'])
@@ -133,7 +146,7 @@ def input_estimate(endpoint, key, payload):
                 'confidence':item.get('per_request',{}).get('confidence',result.get('confidence')),
                 'tariff_signature':signature, 'pricing_source':'input_estimate'}
     except (ValueError,TypeError,KeyError,AttributeError,InvalidOperation):
-        raise PreflightError('complete_input_estimate_unavailable') from None
+        raise PreflightError('estimate_invalid_cost_or_rate') from None
 
 
 def estimate_items(items,key):

@@ -261,6 +261,27 @@ class Photo(unittest.TestCase):
         self.assertIn('0.061',result['price_summary'])
         self.assertEqual(result['billed_usd'],'0.061')
 
+    def test_confirmed_receipts_survive_restart(self):
+        policy=importlib.import_module(core.__package__+'.cost_policy')
+        def read(ids):
+            return dict(status='ok',cost_total='0.03',events=[
+                dict(request_id='a',cost_total='0.01'),dict(request_id='b',cost_total='0.02')])
+        self.assertEqual(policy.receipts(self.j,'chat',['a','b'],read)['cost_total'],'0.03')
+        reopened=core.Journal(self.j.path.parent)
+        self.assertEqual(policy.receipts(reopened,'chat',['b'],self.fail)['cost_total'],'0.02')
+        self.assertNotIn('cost_total',policy.receipts(reopened,'other',['b'],lambda ids:{}))
+        self.assertNotIn('cost_total',policy.receipts(reopened,'chat',['c'],read))
+
+    def test_common_operations(self):
+        routing=importlib.import_module(core.__package__+'.routing')
+        special=importlib.import_module(core.__package__+'.specialists')
+        groups=routing.factory_sets()
+        self.assertEqual(groups['custom'],[])
+        for name in ('economy','standard','pro'):
+            self.assertTrue(all(special.SPECIAL[k] in groups[name] for k in ('layers','inpaint','clarity')))
+            self.assertTrue(routing.plan(self.s,{'references':4},groups[name],name)['success'])
+        self.assertTrue(routing.geometry_notice('fal-ai/flux-2/klein/9b/edit'))
+
     def test_tiers(self):
         rows=catalog.model_catalog()
         ids=[i for group in catalog.PHOTO_SETS.values() for i in group]

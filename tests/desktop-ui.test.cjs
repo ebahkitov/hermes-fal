@@ -785,3 +785,17 @@ test('specialist unit tariff is visible before expanding details', () => {
   const missing=api.RateCard({tariffs,id:'missing',special:true})
   assert.match(missing.props.children.find(row=>row?.type==='span').props.children.join(''),/недоступна/)
 })
+
+test('prices follow model presets including intermediate sizes and unit fallback',()=>{
+  const tariffs={rates:{x:[{currency:'USD',unit:'units',unit_price:0.0675}]},
+    examples:{x:{1:{create:.02},1.5:{create:.03},2:{create:.04}}}}
+  const show=()=>JSON.stringify(api.RateCard({tariffs,id:'x'}))
+  assert.match(show(),/1536 × 1536/)
+  assert.match(show(),/Максимальный квадрат в плагине · 2048 × 2048/)
+  assert.doesNotMatch(show(),/4096 × 4096/)
+  tariffs.examples.x[1]={create:null,create_reason:'Нет оценки'}
+  assert.match(show(),/0.0675 USD/)
+  assert.match(show(),/Нет оценки/)
+  tariffs.examples.x[8]={create:.072}
+  assert.match(show(),/8192 × 8192/)
+})

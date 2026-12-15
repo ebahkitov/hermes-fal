@@ -89,8 +89,10 @@ class Preferences:
     def sets(self):
         from .catalog import PHOTO_SETS
         from .specialists import SPECIAL
+        from .routing import factory_sets
         with self.connect() as db:
             row = db.execute('SELECT value FROM stacks WHERE id=1').fetchone()
+            modern = db.execute('SELECT 1 FROM stacks WHERE id=3').fetchone()
         groups = {k:list(v) for k,v in PHOTO_SETS.items()}
         if row:
             stored=json.loads(row[0])
@@ -98,13 +100,13 @@ class Preferences:
             legacy={**groups,'pro':groups['pro']+[SPECIAL[k] for k in (
                 'layers','upscale','flux_pro','flux_pro_edit','flux_max','flux_max_edit','ideogram','recraft')]}
             if stored!=legacy:
+                current=factory_sets()
+                if not modern:
+                    for tier,addition in [('economy',SPECIAL['layers']),('standard','fal-ai/nano-banana-2')]:
+                        if stored.get(tier)==[v for v in current[tier] if v!=addition]:
+                            stored[tier]=current[tier]
                 return {"custom":[],**stored}
-        groups['custom']=[]
-        for tier in ('economy','standard'):
-            groups[tier].extend([SPECIAL['clarity'],SPECIAL['inpaint']])
-        groups['standard'].append(SPECIAL['layers'])
-        groups['pro'].extend(SPECIAL.values())
-        return groups
+        return factory_sets()
 
     def limits(self):
         from .catalog import PHOTO_CAPS
@@ -138,6 +140,7 @@ class Preferences:
             if not groups['custom'] and db.execute("SELECT 1 FROM chat_stack WHERE tier='custom' LIMIT 1").fetchone():
                 raise ValueError('custom_set_in_use')
             db.execute('INSERT OR REPLACE INTO stacks VALUES (1,?)',(json.dumps(groups),))
+            db.execute("INSERT OR REPLACE INTO stacks VALUES (3,'2.4')")
 
     def choose_set(self, sid, tier):
         from .catalog import PHOTO_SETS
@@ -174,7 +177,7 @@ class Preferences:
         sid = canonical_session(session_id)
         return {'settings': self.effective(sid), 'defaults': self.defaults(),
                 'catalog': model_catalog(), 'key_configured': bool(self.key_available()),
-                'session_id': session_id, 'version': '2.3.1',
+                'session_id': session_id, 'version': '2.4.0',
                 'recovery_warning': ('Общие настройки восстановлены из безопасного снимка. Повторите сохранение общих настроек.'
                                      if self._recovery_defaults() is not None else None),
                 'consent': 'granted' if self.journal.consent_status(sid) else 'required'}

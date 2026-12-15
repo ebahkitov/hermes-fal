@@ -663,16 +663,20 @@ let requestedTier='economy'
 function RateCard({tariffs,id,special}){
   if(!tariffs||tariffs.missing_key)return h('small',null,tariffs?'Добавьте ключ FAL':'Загрузка цен…')
   const rows=tariffs.examples?.[id], one=rows?.['1']
-  const money=n=>Number.isFinite(n)?'≈ $'+Number(n.toFixed(5)).toLocaleString('ru-RU',{maximumFractionDigits:5}):'нет оценки'
-  const line=r=>r?money(r.create)+('edit' in r?' · правка '+money(r.edit):''):'недоступно'
+  const money=(r,op)=>Number.isFinite(r[op])?'≈ $'+r[op].toLocaleString('ru-RU',{maximumFractionDigits:9}):(r[op+'_reason']||'нет оценки')
+  const line=r=>money(r,'create')+('edit' in r?' · правка '+money(r,'edit'):'')
+  const sizes=Object.keys(rows||{}).map(Number).sort((a,b)=>a-b)
+  const unit=priceLabel(tariffs.rates?.[id])
   return h('div',{style:{fontSize:12,lineHeight:1.55,color:'var(--ui-text-secondary)'}},
     special&&h('span',null,'Тариф · '+priceLabel(tariffs.rates?.[id])),
-    !special&&h('span',null,'1K · '+(one?line(one):'нет оценки')),
+    !special&&h('span',null,one && Number.isFinite(one.create)?'1K · '+line(one):'Тариф · '+unit),
     h('details',null,h('summary',{style:{cursor:'pointer',fontSize:11,color:'var(--ui-accent, #3478ce)'}},'Цены подробнее'),
       h('div',{style:{padding:10,borderRadius:10,background:'var(--ui-bg-secondary)',fontVariantNumeric:'tabular-nums'}},
-        rows&&[1,2,4,8].map(k=>h('div',{key:k,style:{padding:'3px 0'}},k+'K · '+(k*1024)+' × '+(k*1024)+' — '+line(rows[k]))),
+        sizes.map(k=>h('div',{key:k,style:{padding:'3px 0'}},(Number.isInteger(k)?k+'K · ':'')+(k*1024)+' × '+(k*1024)+' — '+line(rows[k]))),
+        sizes.length>0&&h('div',null,'Максимальный квадрат в плагине · '+(sizes.at(-1)*1024)+' × '+(sizes.at(-1)*1024)),
+        !special&&!sizes.length&&h('div',null,'Нет данных для расчёта. Обновите каталог.'),
         rows&&h('div',null,'Квадрат, быстро, PNG. Размер номинальный. Правка — один пример FAL. '+(one?.rounded?'Мегапиксели округлены вверх.':'')),
-        h('div',null,'Тариф за единицу · '+priceLabel(tariffs.rates?.[id])),
+        h('div',null,'Тариф за единицу · '+unit),
         tariffs.edits?.[id]&&h('div',null,'Правка · '+priceLabel(tariffs.rates?.[tariffs.edits[id]])))))
 }
 const tierNames={economy:'Эконом',standard:'Средний',pro:'Топ',custom:'Пользовательский'}

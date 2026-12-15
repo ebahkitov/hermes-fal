@@ -36,6 +36,15 @@ class EstimateTests(unittest.TestCase):
             with self.subTest(value=value), self.assertRaises(pricing.PreflightError):
                 self.quote(value)
 
+    def test_specific_errors_never_echo_provider_messages(self):
+        for kind in ('invalid_input','not_supported','quantity_unavailable'):
+            data=response(status='unavailable')
+            data['items'][0]['error']={'type':kind,'message':'private'}
+            with self.assertRaisesRegex(pricing.PreflightError,'^estimate_'+kind+'$'):
+                self.quote(data)
+        with self.assertRaisesRegex(pricing.PreflightError,'estimate_partial'):
+            self.quote(response(status='partial'))
+
     def test_tariff_fingerprint_ignores_prompt_quantity_but_detects_rate_change(self):
         first=self.quote(response())
         other_prompt=self.quote(response(cost='.08',quantity='20'))

@@ -379,16 +379,57 @@ class AdapterTests(unittest.TestCase):
             self.assertEqual(guard(tool_name='chat_image_generate',**params)['action'],'block')
             self.assertIsNone(guard(tool_name='read_file',**params))
 
+    def test_preview_scoped_alternatives_and_no_post(self):
+        sid='chat-authoritative'
+        self.ctx.rpcs['settings.set'](dict(scope='chat',stack='standard'),session_id=sid)
+        self.adapter.source(self.adapter.data_directory(),sid,'fal')
+        with patch.object(self.adapter,'make_engine') as create,patch.object(
+                self.adapter,'prepare_references',return_value=(['image'],None)):
+            e=create.return_value
+            e.journal=self.adapter.Journal(self.adapter.data_directory())
+            e.prepare.return_value=dict(model='openai/gpt-image-2.6/flare/edit',payload={})
+            e.client.quote.side_effect=self.adapter.SafeError('estimate_partial')
+            args=dict(prompt='fox',quote_only=True,reference_images=['photo'])
+            result=self.generation(args)
+            self.assertEqual(result['error_type'],'estimate_partial')
+            self.assertEqual([x['model_id'] for x in result['alternatives']],['fal-ai/nano-banana-2'])
+            e.client.quote.side_effect=None
+            e.client.quote.return_value={'estimated_usd':0.01}
+            self.assertFalse(self.generation(args)['inference_submitted'])
+            self.assertFalse(self.generation(dict(args,series_prompts=['a','b']))['success'])
+            e.generate.assert_not_called()
+            e._submit.assert_not_called()
+
+    def test_group_recovery_partial(self):
+        engine=Mock()
+        engine.recover.side_effect=[dict(success=True,job_id='a',size_matches_request=False,
+            width=512,height=800,requested_size={'width':336,'height':512}),
+            dict(success=False,error_type='generation_pending',job_id='b')]
+        with patch.object(self.adapter,'make_engine',return_value=engine):
+            status=self.ctx.tools['fal_safe_status']['handler']
+            self.assertFalse(json.loads(status({'job_ids':['a','a']}))['success'])
+            result=json.loads(status({'job_ids':['a','b']}))
+            self.assertEqual(result['batch_status'],'partial')
+            self.assertEqual(result['pending_jobs'],['b'])
+            self.assertEqual(result['size_mismatches'][0]['height'],800)
+            self.assertEqual(engine.recover.call_count,2)
+            engine.generate.assert_not_called()
+
     def test_legacy_defaults_and_manual_edits(self):
         prefs=self.adapter.Preferences(self.adapter.data_directory(),self.ctx,
             self.adapter.Journal(self.adapter.data_directory()),self.adapter.key_available)
         fresh=prefs.sets()
         legacy={k:[i for i in v if i not in ('fal-ai/clarity-upscaler','fal-ai/flux-lora/inpainting')
-                  and not (k=='standard' and i=='fal-ai/qwen-image-layered')]
+                  and not (k in ('standard','economy') and i=='fal-ai/qwen-image-layered')
+                  and i!='fal-ai/nano-banana-2']
                 for k,v in fresh.items() if k!='custom'}
         def store(value):
             with prefs.connect() as db:
                 db.execute('INSERT OR REPLACE INTO stacks VALUES (1,?)',(json.dumps(value),))
+        earlier=dict(fresh, custom=['fal-ai/flux/schnell'],economy=fresh['economy'][:-1],
+                     standard=[v for v in fresh['standard'] if v!='fal-ai/nano-banana-2'])
+        store(earlier)
+        self.assertEqual(prefs.sets(),dict(fresh,custom=earlier['custom']))
         store(legacy)
         self.assertEqual(prefs.sets(),fresh)
         store(dict(legacy,custom=[]))
@@ -418,6 +459,12 @@ class AdapterTests(unittest.TestCase):
         ops=original['specialists']
         self.assertTrue(ops['clarity']['active'])
         self.assertTrue(ops['inpaint']['mask_required'])
+        self.assertTrue(ops['layers']['active'])
+        groups=original['sets']
+        rpc['catalog.set'](dict(stacks=dict(groups,economy=[x for x in groups['economy']
+            if x!=ops['layers']['endpoint']]),previous=groups))
+        original=get()
+        ops=original['specialists']
         self.assertTrue(ops['layers']['one_time_available'])
         self.assertFalse(ops['layers']['active'])
         args=dict(prompt='split',operation='layers',reference_images=['photo'])
@@ -485,12 +532,12 @@ class AdapterTests(unittest.TestCase):
         self.assertEqual(entry['toolset'], 'fal_safe')
         self.assertEqual(entry['requires_env'], ['FAL_KEY'])
         schema = entry['schema']['parameters']
-        self.assertEqual(set(schema['properties']), {'prompt', 'requested_resolution','reference_images','mask_image','media','batch_images','series_prompts','markup_image','native','operation','one_time','model_id','character_reference','paired_edit','scene_sources','scene_ratios','order_usd'})
+        self.assertEqual(set(schema['properties']), {'quote_only','prompt', 'requested_resolution','reference_images','mask_image','media','batch_images','series_prompts','markup_image','native','operation','one_time','model_id','character_reference','paired_edit','scene_sources','scene_ratios','order_usd'})
         self.assertEqual(schema['required'], ['prompt'])
         self.assertIs(schema['additionalProperties'], False)
         self.assertEqual(schema['properties']['prompt']['maxLength'], 4000)
         status = self.ctx.tools['fal_safe_status']['schema']['parameters']
-        self.assertEqual(set(status['properties']), {'job_id'})
+        self.assertEqual(set(status['properties']), {'job_id','job_ids'})
         self.assertIs(status['additionalProperties'], False)
 
     def test_rpc_uses_authoritative_keyword_session_not_spoofed_params(self):

@@ -91,6 +91,50 @@ def chat_scope(groups, limits, ceiling, monthly):
     return grant,text
 
 
+def describe_results(result):
+    rows = result.get('results', [result])
+    if 'results' in result:
+        completed = sum(bool(r.get('success')) for r in rows)
+        pending = [r.get('job_id') for r in rows if r.get('error_type')=='generation_pending']
+        result['batch_status'] = ('completed' if result.get('success') and completed==len(rows)
+                                  else 'partial' if completed else 'pending' if pending else 'failed')
+        result['pending_jobs'] = [v for v in pending if v]
+        result['completed_count'] = completed
+    mismatches = [dict(job_id=r.get('job_id'), requested=r.get('requested_size'),
+                       width=r.get('width'), height=r.get('height'))
+                  for r in rows if r.get('size_matches_request') is False]
+    if mismatches:
+        result['size_mismatches'] = mismatches
+        result['display_hint'] = result.get('display_hint','') + ' Report requested and actual dimensions for each mismatch. Do not retry.'
+
+
+def receipts(journal, session, ids, read):
+    """Only invoked after session-scoped recovery. Never apportion a batch total."""
+    with journal.connect() as db:
+        db.execute('CREATE TABLE IF NOT EXISTS billed_receipts (session TEXT, request TEXT, usd TEXT NOT NULL, PRIMARY KEY(session,request))')
+        amounts = dict(db.execute('SELECT request,usd FROM billed_receipts WHERE session=? AND request IN ('+
+                                  ','.join('?' for _ in ids)+')', (session,*ids)))
+    missing = [rid for rid in ids if rid not in amounts]
+    if missing:
+        bill = read(missing)
+        if bill.get('status')=='ok' and bill.get('cost_total') is not None:
+            fresh = {}
+            for event in bill.get('events', []):
+                rid = event['request_id']
+                amount = Decimal(event['cost_total'])
+                if rid not in missing or not amount.is_finite() or amount < 0:
+                    return {}
+                fresh[rid] = fresh.get(rid, Decimal(0)) + amount
+            if set(fresh)==set(missing) and sum(fresh.values())==Decimal(bill['cost_total']):
+                with journal.connect() as db:
+                    db.executemany('INSERT OR IGNORE INTO billed_receipts VALUES (?,?,?)',
+                                   [(session,k,str(v)) for k,v in fresh.items()])
+                amounts.update({k:str(v) for k,v in fresh.items()})
+    if len(amounts)!=len(ids):
+        return dict(status='partial', by_request=amounts)
+    return dict(status='ok', cost_total=format(sum(Decimal(v) for v in amounts.values()),'f'), by_request=amounts)
+
+
 def price_summary(result, read):
     """Report only fully matched billing totals. Estimates never count as actual spend."""
     rows = result.get('results',[result])
@@ -104,6 +148,10 @@ def price_summary(result, read):
         bill = read(ids)
     except Exception:
         bill = {}
+    for row in done:
+        value = bill.get('by_request',{}).get(row['request_id'])
+        if value is not None:
+            row['billed_usd'] = value
     if bill.get('status')=='ok' and bill.get('cost_total') is not None:
         text = f"Списано за {len(ids)} шт. — ${bill['cost_total']}."
         result['billed_usd']=bill['cost_total']

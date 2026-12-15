@@ -15,24 +15,26 @@ def card(rates,key,estimate=None):
     estimate=estimate or estimate_items
     rows={}
     queue=[]
-    for k in (1,2,4,8):
+    for size in sorted({v for row in MODEL_CATALOG for v in row['resolutions']}):
         for row in MODEL_CATALOG:
             model=row['id']
-            if 1024*k not in row['resolutions']:
+            if size not in row['resolutions']:
                 continue
-            cell=rows.setdefault(model,{}).setdefault(str(k),{})
+            cell=rows.setdefault(model,{}).setdefault(f'{size/1024:g}',{})
             for op,endpoint in [('create',model),('edit',row.get('edit_endpoint'))]:
                 if not endpoint:
                     continue
                 cell[op]=None
+                cell[op+'_reason']='Параметры образца не поддерживаются'
                 try:
-                    plan=prepare_generation(dict(DEFAULT_SETTINGS,model=model,resolution=k*1024),
+                    plan=prepare_generation(dict(DEFAULT_SETTINGS,model=model,resolution=size),
                         'A tree',images=['data:image/png;base64,placeholder'] if op=='edit' else None)
                 except ValueError:
                     continue
-                if plan['model']!=endpoint or plan['settings']['resolution']!=1024*k:
+                if plan['model']!=endpoint or plan['settings']['resolution']!=size:
                     continue
                 payload=plan['payload']
+                cell[op+'_reason']='Нет тарифа в USD'
                 entries=rates.get(endpoint) or []
                 if len(entries)!=1 or entries[0]['currency']!='USD':
                     continue
@@ -40,16 +42,18 @@ def card(rates,key,estimate=None):
                 if price['unit']=='megapixels' and 'image_size' in payload:
                     cell[op]=round(mp_units(endpoint,payload)*price['unit_price'],8)
                     cell['rounded']=True
+                    cell.pop(op+'_reason')
                 else:
                     if op=='edit':
                         payload['image_urls']=[EXAMPLE]
+                    cell[op+'_reason']='FAL не вернул оценку'
                     queue.append((dict(endpoint_id=endpoint,input=payload),cell,op))
     for start in range(0,len(queue),20):
         group=queue[start:start+20]
         try:
             response=estimate([r[0] for r in group],key)
         except PreflightError:
-            break
+            continue
         if not isinstance(response,dict) or response.get('currency')!='USD':
             continue
         items=response.get('items')
@@ -69,4 +73,5 @@ def card(rates,key,estimate=None):
                 continue
             if math.isfinite(value) and value>=0:
                 cell[op]=value
+                cell.pop(op+'_reason')
     return rows

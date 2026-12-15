@@ -443,7 +443,8 @@ class Engine:
             price_label += ' с учётом входных фото'
         if model == VIDEO:
             price_label = f"{quote['unit_price']} USD за ролик"
-        notice = (f'FAL: {count} шт.; оценка {quote["estimated_usd"]} USD за запрос.\n'
+        from .routing import geometry_notice
+        notice = (('Размер результата может отличаться от запроса. ' if geometry_notice(model) else '') + f'FAL: {count} шт.; оценка {quote["estimated_usd"]} USD за запрос.\n'
                   f'{size_label}, {settings["output_format"].upper()}; фильтр ВКЛЮЧЁН; без дополнительного апскейла.\n'
                   f'Модель: {model}; качество: {settings["quality"]}'+(f', {steps} шагов' if steps else '')+'.\n'
                   f'Референсов: {len(images or [])}; маска: {"да" if mask else "нет"}.\n'
