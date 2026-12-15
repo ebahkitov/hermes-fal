@@ -242,14 +242,14 @@ function createCatalogClient(bridge, epoch) {
       check(scope)
       return data
     },
-    async load(scope, refresh = false) {
+    async load(scope, refresh = false, stacksOnly=false) {
       check(scope)
       await checkPluginRpc(bridge, scope, current)
-      return unpack(await requestScoped(bridge, scope, `plugin.${PLUGIN}.catalog.get`, { refresh: !!refresh }, current), scope)
+      return unpack(await requestScoped(bridge, scope, `plugin.${PLUGIN}.catalog.get`, stacksOnly?{stacks_only:true}:{ refresh: !!refresh }, current), scope)
     },
     async stacks(scope, stacks, previous, limits, prior_limits) {
       check(scope)
-      return unpack(await requestScoped(bridge,scope,`plugin.${PLUGIN}.catalog.set`,{stacks,previous,limits,prior_limits},current),scope)
+      return unpack(await requestScoped(bridge,scope,`plugin.${PLUGIN}.catalog.set`,{stacks,previous,limits,prior_limits,stacks_only:true},current),scope)
     },
     async save(scope, enabledIds, models, retainedIds = []) {
       check(scope)
@@ -905,7 +905,7 @@ function FalSettingsPage() {
     setError('')
     setMessage('')
     try {
-      const result = await catalogApi.load(scope, refresh)
+      const result = await catalogApi.load(scope, refresh, true)
       if (ownTicket !== ticket.current || !catalogApi.current(scope)) return
       setSnapshot(result)
       if(!refresh||!snapshot)setCap(String(result.usage?.cap??''))

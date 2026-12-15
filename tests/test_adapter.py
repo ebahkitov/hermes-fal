@@ -397,6 +397,16 @@ class AdapterTests(unittest.TestCase):
         store(legacy)
         self.assertEqual(prefs.sets(),dict(legacy,custom=[]))
 
+    def test_stack_settings_never_wait_for_discovery(self):
+        self.discovery.snapshot.side_effect=AssertionError('unexpected discovery')
+        data=self.ctx.rpcs['catalog.get']({'stacks_only':True})
+        self.assertIn('choices',data)
+        self.assertIn('usage',data)
+        self.assertEqual(data['enabled_ids'],[])
+        result=self.ctx.rpcs['catalog.set'](dict(stacks_only=True,stacks=data['stacks'],previous=data['stacks']))
+        self.assertEqual(result['stacks'],data['stacks'])
+        self.discovery.snapshot.assert_not_called()
+
     def test_tier_tools_and_explicit_once(self):
         sid='chat-authoritative'
         rpc=self.ctx.rpcs

@@ -707,6 +707,8 @@ def register(ctx):
             rates.update(extra)
         return rates
     def get_catalog(params,**kwargs):
+        if params.get('stacks_only') is True:
+            return with_sets(dict(models=[],enabled_ids=[],billing_key_configured=billing_configured()))
         if params.get('rates_only') is True:
             from .specialists import SPECIAL
             service=catalog_service()
@@ -726,7 +728,7 @@ def register(ctx):
             return {'usage':profile_summary(Journal(data_directory()),params)}
         if 'stacks' in params:
             preferences().save_sets(params['stacks'],params.get('previous'),params.get('limits'),params.get('prior_limits'))
-            return get_catalog({})
+            return get_catalog({'stacks_only':params.get('stacks_only') is True})
         result=catalog_service().set_enabled(params.get('enabled_ids'))
         result['billing_key_configured']=billing_configured()
         return with_sets(result)
