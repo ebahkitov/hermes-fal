@@ -259,6 +259,7 @@ def register(ctx):
             result['display_hint']=result.get('display_hint','')+' Show local_files paths only, do not fetch or expose owner-only CDN URLs.'
         return json.dumps(result,ensure_ascii=False)
 
+    from . import render
     def generate(args, **kwargs):
         if not interactive_chat_allowed():
             return json.dumps(failure('interactive_chat_required', inference_submitted=False))
@@ -274,7 +275,7 @@ def register(ctx):
         except (ImportError, AttributeError):
             request_token = None
         preview = args.get('quote_only',False)
-        if type(preview) is not bool or (preview and set(args)-{'quote_only','prompt','model_id','requested_resolution','reference_images','mask_image','markup_image','native'}):
+        if type(preview) is not bool or (preview and set(args)-{'operation','render','quote_only','prompt','model_id','requested_resolution','reference_images','mask_image','markup_image','native'}):
             return json.dumps(failure('invalid_single_image_preview',inference_submitted=False))
         if args.get('media', 'image') == 'video':
             if set(args) - {'prompt', 'media'}:
@@ -318,7 +319,7 @@ def register(ctx):
             return json.dumps(failure('invalid_one_time_request',inference_submitted=False))
         if operation is not None:
             if (not isinstance(operation,str) or operation not in SPECIAL
-                    or set(args)-{'operation','prompt','native','reference_images','pdf','pages','media','mask_image','one_time'}):
+                    or set(args)-{'quote_only','render','operation','prompt','native','reference_images','pdf','pages','media','mask_image','one_time'}):
                 return json.dumps(failure('invalid_special_operation',inference_submitted=False))
             endpoint=SPECIAL[operation]
             from .specialists import one_time_available
@@ -342,9 +343,24 @@ def register(ctx):
                 return json.dumps(failure('invalid_model_selection',inference_submitted=False))
             try:
                 count=1 if args.get('batch_images') or args.get('character_reference') else (max(map(len,cast)) if cast else len(refs))
+                exact=isinstance(args.get('render'),dict) and 'width' in args['render']
                 requirements=dict(references=count,mask=bool(args.get('mask_image')),markup=bool(args.get('markup_image')),
-                                  requested_resolution=args.get('requested_resolution'))
-                model=args.get('model_id') if 'model_id' in args else plan(settings,requirements,members,group)['recommended']
+                                  requested_resolution=None if exact else args.get('requested_resolution'))
+                if 'model_id' in args:
+                    model=args['model_id']
+                else:
+                    model=None
+                    for candidate in plan(settings,requirements,members,group)['options']:
+                        try:
+                            mid=candidate['model_id']
+                            controls=args.get('render',{})
+                            validate(candidate['endpoint'],args.get('native',{}))
+                            render.check(controls,MODEL_BY_ID[mid],None,args.get('native',{}),editing,args.get('requested_resolution'))
+                            normalize_settings(dict(settings,model=mid,**{k:controls[k] for k in ('quality','num_images') if k in controls}))
+                        except (TypeError,ValueError):
+                            continue
+                        model=mid
+                        break
                 if editing and isinstance(model,str) and model not in MODEL_BY_ID:
                     model=next((k for k,v in MODEL_BY_ID.items() if v.get('edit_endpoint')==model),model)
                 if model is None:
@@ -359,6 +375,17 @@ def register(ctx):
             custom=validate(endpoint,{**selected,**args.get('native',{})})
         except (ValueError,TypeError):
             return json.dumps(failure('unsupported_model_control',inference_submitted=False))
+        opts=args.get('render',{})
+        if 'render' in args:
+            try:
+                if not opts or any(k in args for k in ('batch_images','series_prompts','paired_edit')):
+                    raise ValueError('single_request_controls_required')
+                render.check(opts,MODEL_BY_ID[settings['model']],operation,custom,editing,args.get('requested_resolution'))
+                settings=normalize_settings(dict(settings,**{k:opts[k] for k in ('quality','num_images') if k in opts}))
+                if 'width' in opts and settings['resolution'] not in ('auto',max(opts['width'],opts['height'])):
+                    raise ValueError('requested_resolution_conflicts_with_saved_settings')
+            except (TypeError,ValueError) as exc:
+                return json.dumps(failure(str(exc),inference_submitted=False))
         pages=args.get('pages')
         if 'book' in args:
             from .books import validate as validate_book
@@ -379,7 +406,7 @@ def register(ctx):
         if pdf and custom.get('output_format') in ('gif','svg'):
             return json.dumps(failure('pdf_static_images_only',inference_submitted=False))
         engine=make_engine(session)
-        if (editing or args.get('book') or args.get('series_prompts')) and type(getattr(engine,'client',None)) is Client:
+        if (editing or args.get('book') or args.get('series_prompts') or custom.get('output_format') in ('gif','svg')) and type(getattr(engine,'client',None)) is Client:
             from .privacy import Vault
             engine.client.vault=Vault(engine.client.key,data_directory())
         ceiling=preferences().effective(session)['max_estimate_usd'] if group else None
@@ -387,7 +414,7 @@ def register(ctx):
             from .cost_policy import chat_scope
             from .studio import options
             pref=preferences()
-            return chat_scope(pref.sets(),pref.limits(),ceiling,options(pref.journal,session)['cap'])
+            return chat_scope(*pref.selection(group),ceiling,options(pref.journal,session)['cap'])
         grant=scope() if group and request_token else None
         def active():
             return (interactive_chat_allowed() and chat_identity() == session
@@ -399,7 +426,7 @@ def register(ctx):
         if group and request_token and not preview:
             from .cost_policy import Budget
             alternatives=[]
-            if not (operation or custom or 'model_id' in args or args.get('markup_image')):
+            if not (opts or operation or custom or 'model_id' in args or args.get('markup_image')):
                 for row in plan(saved_settings,requirements,members,group)['options']:
                     if row['model_id']!=settings['model'] and not native_values(engine.journal,session,row['endpoint']):
                         alternatives.append(select(saved_settings,row['model_id'],requirements['references'],requirements['mask'],
@@ -447,6 +474,8 @@ def register(ctx):
                 attach(result,Journal(data_directory()),session,pages)
             return finish(result)
         extra={'native':custom} if custom else {}
+        if opts:
+            extra['render']=opts
         markup=args.get('markup_image')
         if markup and (args.get('mask_image') or not args.get('reference_images')):
             return json.dumps(failure('invalid_markup_reference',inference_submitted=False))
@@ -460,15 +489,32 @@ def register(ctx):
                     extra['markup']=mask
             except Exception:
                 return json.dumps(failure('reference_image_unavailable_or_unsafe',inference_submitted=False))
+        if operation:
+            try:
+                refs=extra.get('images',[])
+                prepared=prepare_special(operation,args.get('prompt'),refs,custom,settings['max_estimate_usd'],extra.get('mask'))
+                if opts:
+                    render.apply(prepared,opts)
+                prepared['outside_stack']=outside
+            except (TypeError,ValueError):
+                return json.dumps(failure('invalid_special_input',inference_submitted=False))
         if preview:
-            prepared=engine.prepare(args.get('prompt'),settings=settings,
-                                    requested_resolution=args.get('requested_resolution'),**extra)
+            if not operation:
+                prepared=engine.prepare(args.get('prompt'),settings=settings,
+                                        requested_resolution=args.get('requested_resolution'),**extra)
             if 'error_type' in prepared:
                 return finish(dict(prepared,inference_submitted=False))
             try:
-                quote=engine.client.quote(dict(prepared['payload'],sync_mode=False),model=prepared['model'],max_estimate_usd=10)
+                payload=dict(prepared['payload'])
+                if prepared['model'] not in (SPECIAL['upscale'],SPECIAL['recraft']):
+                    payload['sync_mode']=False
+                quote=engine.client.quote(payload,model=prepared['model'],max_estimate_usd=10)
                 from .routing import geometry_notice
+                effective=prepared.get('settings',settings)
                 return finish(dict(success=True,quote=quote,model=prepared['model'],inference_submitted=False,
+                                   quality=effective['quality'],width=prepared.get('width'),height=prepared.get('height'),
+                                   output_format=effective['output_format'],num_images=effective['num_images'],
+                                   frame_count=payload.get('frame_count'),frame_duration_ms=payload.get('frame_duration_ms'),
                                    size_notice=geometry_notice(prepared['model']),limit_usd=settings['max_estimate_usd']))
             except SafeError as exc:
                 return finish(failure(str(exc),inference_submitted=False))
@@ -487,12 +533,6 @@ def register(ctx):
                 attach(result,engine.journal,session,pages)
             return finish(result)
         if operation:
-            try:
-                refs=extra.get('images',[])
-                prepared=prepare_special(operation,args.get('prompt'),refs,custom,settings['max_estimate_usd'],extra.get('mask'))
-                prepared['outside_stack']=outside
-            except (TypeError,ValueError):
-                return json.dumps(failure('invalid_special_input',inference_submitted=False))
             result=engine._submit(prepared,request_token,refs,extra.get('mask'))
         else:
             result = engine.generate(args.get('prompt'), settings=settings, request_token=request_token,
@@ -505,7 +545,9 @@ def register(ctx):
             result['display_hint'] = 'Display all generated images and price_summary. Do not append request IDs, safety flags, dimensions or diagnostic captions unless asked. Do not claim a visual inspection you did not perform.'
             if result.get('size_matches_request') is False:
                 result['display_hint']='Show the image and clearly explain that FAL returned a different pixel size than requested. Do not retry automatically.'
-        if pdf:
+        if result.get('partial'):
+            result['display_hint']='Show all received images and report the missing count. No automatic retries.'
+        if pdf and not result.get('partial'):
             attach(result,Journal(data_directory()),session,pages)
         return finish(result)
 
@@ -527,6 +569,9 @@ def register(ctx):
         sid=chat_identity()
         if args.get('operation') in ('book','inspect_book','coloring','stickers'):
             return json.dumps(book_result(args,sid),ensure_ascii=False)
+        if args.get('operation')=='psd':
+            from .psd import export as export_psd
+            return json.dumps(export_psd(Journal(data_directory()),sid,args.get('jobs')),ensure_ascii=False)
         if args.get('operation')=='review':
             from .illustrations import review
             return json.dumps(review(Journal(data_directory()),sid,args.get('jobs')),ensure_ascii=False)
@@ -551,7 +596,10 @@ def register(ctx):
                 note='Provider unit tariffs, not final charges. Missing prices are unknown. Never infer a price from a threshold.'))
         if args.get('operation')=='inventory':
             from .routing import inventory
-            return json.dumps(inventory(saved,group,members,prefs.sets(),prefs.limits()),ensure_ascii=False)
+            info=inventory(saved,group,members,*prefs.selection(group))
+            if group in prefs.menu()['names']:
+                info['set_names']=prefs.menu()['names']
+            return json.dumps(info,ensure_ascii=False)
         if members == []:
             return json.dumps(failure('empty_chat_model_set',inference_submitted=False))
         if args.get('operation')=='plan':
@@ -562,10 +610,10 @@ def register(ctx):
             return json.dumps(failure(str(exc),inference_submitted=False))
         row=MODEL_BY_ID[model]
         from .specialists import SPECIAL
-        return json.dumps(dict(outputs_per_request=saved.get('num_images',1),
+        return json.dumps(dict(quality_choices=[x['value'] for x in row['quality_options']],max_variants=row['max_images'],exact_dimensions=row['resolution_kind']=='long_side',outputs_per_request=saved.get('num_images',1),
                                workflow={'series':'series_prompts: 2-12 scenes plus common prompt',
                                          'batch':'batch_images: 2-12 user attachments plus common prompt',
-                                         'layers':'Qwen: one image to separate layer images, not PSD',
+                                         'layers':'Qwen: 1-10 layers. Use PNG then fal_safe_photo psd with one job ID for local export.',
                                          'upscale':'Topaz: one image to enlarged image'},
                                specialists={name:FIELDS[e] for name,e in SPECIAL.items() if not members or e in members},model=model,generation=FIELDS.get(model,{}),
                                editing=FIELDS.get(row.get('edit_endpoint')),mask=row.get('supports_mask',False),
@@ -575,7 +623,7 @@ def register(ctx):
         description='Inspect graphics models, active tools, native controls and completed results. No inference.',
         schema={'name':'fal_safe_photo','description':'Use inventory to compare all configured price tiers and supported operations locally. Use rates for live unit tariffs. Only flagged specialists may be offered outside the set with one_time and a separate cost confirmation. Use plan to match input requirements, capabilities for exact controls of an active model, review for completed jobs in this chat. Review is not a visual verdict.',
                 'parameters':{'type':'object','additionalProperties':False,'required':['operation'],
-                              'properties':{'operation':{'type':'string','enum':['inventory','rates','capabilities','plan','review']},
+                              'properties':{'operation':{'type':'string','enum':['inventory','rates','capabilities','plan','review','psd']},
                                             'model_id':{'type':'string','description':'Inspect controls for a model returned by plan.'},
                                             'references':{'type':'integer','minimum':0,'maximum':16,'description':'Input count per output. Use 1 for independent batch edits.'},
                                             'mask':{'type':'boolean'},'markup':{'type':'boolean'},
@@ -588,7 +636,8 @@ def register(ctx):
                 'description': 'For explicit video requests use media=video with prompt only. Otherwise generate or edit images using saved FAL settings for THIS chat. Include reference_images ONLY from images explicitly attached/identified by the user for this request. Safety always ON. The plugin handles spending consent in this chat. No separate clarification about price or switching stacks. Use paired_edit=true for a two-way swap. No hidden retries: use fal_safe_status. Use fal_safe_photo capabilities for controls. Use inventory to select active tools for the task. Send only visual instructions. Display images without technical captions.',
                 'parameters': {'type': 'object', 'properties': {
                     'prompt': {'type': 'string', 'minLength': 1, 'maxLength': 4000},
-                    'quote_only': {'type':'boolean','description':'True for a single base model price preview only. No inference. Authorized references may be uploaded privately to FAL.'},
+                    'render':render.SCHEMA,
+                    'quote_only': {'type':'boolean','description':'True for one request including active specialist operations. No inference. Authorized references may be uploaded privately to FAL.'},
                     'media': {'type':'string','enum':['image','video'],
                               'description':'Default image. Only for explicit text-to-video requests use video (Wan, 580p, 16:9, 81 frames, prompt only).'},
                     'model_id': {'type':'string','description':'Choose an active model for required controls or respect the named model. Omit for automatic selection. Never retry.'},
@@ -646,6 +695,9 @@ def register(ctx):
 
     def enrich(snapshot):
         stack=preferences().stack(snapshot['session_id'])
+        menu=preferences().menu()
+        snapshot['set_names']=menu['names']
+        snapshot['ready_sets']=[k for k,v in menu['groups'].items() if v]
         snapshot['stack']=stack[1]
         snapshot['custom_ready']=bool(preferences().sets().get('custom'))
         if stack[1]:
@@ -717,6 +769,7 @@ def register(ctx):
     def with_sets(result):
         from .specialists import SPECIAL
         from .specialists import LABELS
+        result['menu']=preferences().menu()
         result['stacks']=preferences().sets()
         result['limits']=preferences().limits()
         from .studio import profile_summary
@@ -759,6 +812,9 @@ def register(ctx):
         if 'profile_cap' in params:
             from .studio import profile_summary
             return {'usage':profile_summary(Journal(data_directory()),params)}
+        if 'menu' in params:
+            preferences().save_menu(params['menu'],params.get('prior_menu'))
+            return get_catalog({'stacks_only':True})
         if 'stacks' in params:
             preferences().save_sets(params['stacks'],params.get('previous'),params.get('limits'),params.get('prior_limits'))
             return get_catalog({'stacks_only':params.get('stacks_only') is True})

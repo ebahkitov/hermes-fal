@@ -66,6 +66,42 @@ def media_url(url):
         return False
 
 
+def specialist_estimate(model, payload, row):
+    """Only for the four reviewed FAL unit schedules when input estimates are unsupported."""
+    import base64
+    from decimal import Decimal
+    from .media import dimensions_from_header, MAX_HEADER_BYTES
+    unit=row['unit']
+    price=Decimal(str(row['unit_price']))
+    if not price.is_finite() or price<=0 or row['currency']!='USD':
+        raise SafeError('invalid_specialist_tariff')
+    quantity=1
+    if model==SPECIAL['layers'] and unit=='images':
+        # One input image, with up to N extra output layers. Reserve for both interpretations.
+        quantity=payload['num_layers']+1
+    elif model==SPECIAL['ideogram'] and unit=='images' and price==Decimal('0.03'):
+        speed=payload.get('rendering_speed','BALANCED')
+        quantity={'TURBO':1,'BALANCED':2,'QUALITY':3}[speed]*payload.get('num_images',1)
+    elif model==SPECIAL['recraft'] and unit=='images' and price==Decimal('0.04'):
+        quantity=2 if payload.get('style','').startswith('vector_illustration') else 1
+    elif model==SPECIAL['clarity'] and unit=='megapixels':
+        try:
+            prefix,data=payload['image_url'].split(',',1)
+            if prefix not in ('data:image/png;base64','data:image/webp;base64','data:image/jpeg;base64'):
+                raise ValueError()
+            w,h=dimensions_from_header(base64.b64decode(data,validate=True)[:MAX_HEADER_BYTES])
+            scale=payload['upscale_factor']
+            quantity=math.ceil(math.ceil(w*scale)*math.ceil(h*scale)/1000000)
+        except Exception:
+            raise SafeError('unverified_upscale_size') from None
+    else:
+        raise SafeError('estimate_not_supported')
+    amount=price*quantity
+    return dict(currency='USD',unit_price=float(price),unit=unit,estimated_usd=float(amount),
+                planning_usd=float(amount*2),pricing_source='reviewed_unit_schedule',
+                tariff_signature=f'{model}:{unit}:{price}',planned_units=quantity)
+
+
 class Client:
     def __init__(self, key):
         self.key = key
@@ -107,7 +143,12 @@ class Client:
             try:
                 quote = input_estimate(model, self.key, self.protected(payload))
             except PreflightError as error:
-                raise SafeError(str(error)) from None
+                if str(error)!='estimate_not_supported' or model not in SPECIAL.values():
+                    raise SafeError(str(error)) from None
+                quote=specialist_estimate(model,payload,row)
+            if payload.get('output_format')=='gif':
+                # Provider GIF token estimates can differ materially from billing.
+                quote=dict(quote,planning_usd=round(8*quote['estimated_usd'],9),reserve_factor=8)
             if quote['planning_usd'] > max_estimate_usd:
                 raise SafeError('estimate_exceeds_local_limit')
             return quote
@@ -324,9 +365,20 @@ class Engine:
                 if requested_resolution is not None and requested_resolution != prompt_resolution:
                     raise ValueError('requested_resolution_conflicts_with_prompt')
                 requested_resolution = prompt_resolution
-            prepared = prepare_generation(effective, prompt.strip(), images, mask, requested_resolution)
+            opts=kwargs.get('render',{})
+            if 'width' in opts and requested_resolution is not None and max(opts['width'],opts['height'])!=requested_resolution:
+                raise ValueError('conflicting_exact_dimensions')
+            prepared = prepare_generation(effective, prompt.strip(), images, mask, None if 'width' in opts else requested_resolution)
             from .native_photo import apply
             apply(prepared,kwargs.get('native'))
+            if opts:
+                from . import render
+                render.apply(prepared,opts)
+            if prepared['payload'].get('output_format')=='gif':
+                frames=prepared['payload'].setdefault('frame_count',4)
+                prepared['native']['frame_count']=frames
+                if prepared['width']*prepared['height']*frames*prepared['settings']['num_images']>8294400:
+                    raise ValueError('gif_frame_pixel_budget')
             if kwargs.get('markup'):
                 if (prepared['model'] not in ('openai/gpt-image-2.6/sunburst/edit','openai/gpt-image-2.6/flare/edit')
                         or mask or not images):
@@ -437,8 +489,13 @@ class Engine:
         size_label = 'Размер по параметрам инструмента' if model in SPECIAL.values() else 'Видео 580p, 16:9, 81 кадр, 24 кадра/с' if model == VIDEO else (f'{width}×{height}' if width and height else
                       ('0.5K' if settings['resolution']==512 else f'{settings["resolution"]//1024}K')+' (уровень площади)')
         price_label = (f'{quote["unit_price"]} USD/MP; {quote["rounded_megapixels"]} MP с округлением вверх'
-                       if quote.get('unit')=='megapixels' else
+                       if 'rounded_megapixels' in quote else
                        f'Расчёт FAL по входным данным; резерв 2×: {quote.get("planning_usd")} USD')
+        if quote.get('pricing_source')=='reviewed_unit_schedule':
+            price_label=(f"Оценка по тарифу FAL, до {quote['planned_units']} ед. × ${quote['unit_price']}. "
+                         f"Резерв ${quote['planning_usd']}. Точный расчёт FAL недоступен.")
+        if payload.get('output_format')=='gif':
+            price_label=f"GIF, {payload['frame_count']} кадров. Резерв 8×: ${quote['planning_usd']}. Списание может превысить оценку."
         if model == 'fal-ai/flux-2/klein/9b/edit':
             price_label += ' с учётом входных фото'
         if model == VIDEO:
@@ -473,6 +530,9 @@ class Engine:
         if prepared.get('outside_stack'):
             notice='Разовый инструмент вне набора. Набор и лимиты не изменятся.\n'+notice
         chat_scope=policy.scope if policy and batch is None and not prepared.get('outside_stack') else None
+        if quote.get('pricing_source')=='reviewed_unit_schedule' or payload.get('output_format')=='gif':
+            chat_scope=None
+            once=True
         if chat_scope:
             profile_hash,terms=chat_scope
             if previous_profile==profile_hash and detail.get('excess_usd'):
@@ -582,6 +642,11 @@ class Engine:
                         images=[result['image']]
                     if record['model']==SPECIAL['layers'] and isinstance(images,list) and 1<=len(images)<=11:
                         count=len(images)
+                    partial=(record['model'] not in SPECIAL.values() and isinstance(images,list)
+                             and 0<len(images)<count)
+                    expected=count
+                    if partial:
+                        count=len(images)
                     needs_flags = record.get('requires_nsfw_flags', True)
                     if (result.get('error') or ((needs_flags or flags is not None)
                             and (not isinstance(flags, list) or len(flags) != count
@@ -598,7 +663,10 @@ class Engine:
                             from .privacy import Vault
                             try:
                                 vault=self.client.vault or Vault(self.client.key,self.journal.path.parent)
-                                path,(item['width'],item['height'])=vault.save(item['url'])
+                                if record.get('settings',{}).get('output_format')=='svg':
+                                    path,(item['width'],item['height'])=vault.save(item['url'],svg=True)
+                                else:
+                                    path,(item['width'],item['height'])=vault.save(item['url'])
                                 local.append(str(path))
                             except Exception:
                                 raise SafeError('private_result_not_ready') from None
@@ -626,6 +694,9 @@ class Engine:
                                      if all(record['requested_size'].get(k) is not None for k in ('width','height')) else None),
                                 'estimated_cost': record['quote'], 'actual_cost': None,
                                 'cost_consent': 'one_time' if record.get('one_time') else 'chat_profile', 'upscaled': False}
+                    if partial:
+                        response.update(partial=True,expected_images=expected,received_images=count,
+                                        retry_generation=False)
                     if local:
                         response['local_files']=local
                         response['display_hint']='Use local_files for display. CDN links are owner-only.'

@@ -142,9 +142,68 @@ class Preferences:
             db.execute('INSERT OR REPLACE INTO stacks VALUES (1,?)',(json.dumps(groups),))
             db.execute("INSERT OR REPLACE INTO stacks VALUES (3,'2.4')")
 
+    def menu(self):
+        from .catalog import MODEL_BY_ID
+        from .specialists import SPECIAL
+        from .routing import factory_sets
+        with self.connect() as db:
+            row=db.execute('SELECT value FROM stacks WHERE id=4').fetchone()
+        if row:
+            data=json.loads(row[0])
+        else:
+            old,limits,original=self.sets(),self.limits(),factory_sets()
+            data=dict(groups={},names={},limits={})
+            for i,key in enumerate(('custom','economy','standard','pro',None),1):
+                slot='custom'+str(i)
+                copied=key and old[key] and old[key]!=original[key]
+                data['groups'][slot]=old[key] if copied else []
+                data['names'][slot]='Набор '+str(i)
+                data['limits'][slot]=limits[key] if copied else .10
+        data['groups']={'auto':list(MODEL_BY_ID)+list(SPECIAL.values()),**data['groups']}
+        data['names']={'auto':'Авто',**data['names']}
+        data['limits'].setdefault('auto',.10)
+        return data
+
+    def save_menu(self,data,prior):
+        from .catalog import MODEL_BY_ID
+        with self.connect() as db:
+            db.execute('BEGIN IMMEDIATE')
+            current=self.menu()
+            if prior!=current:
+                raise ValueError('sets_changed_reload')
+            keys=set(current['groups'])
+            if (not isinstance(data,dict) or set(data)!=set(current)
+                    or any(not isinstance(d,dict) or set(d)!=keys for d in data.values())
+                    or data['groups']['auto']!=current['groups']['auto'] or data['names']['auto']!='Авто'):
+                raise ValueError('invalid_sets')
+            names=set()
+            for k,ids in data['groups'].items():
+                name=data['names'][k]
+                if (not isinstance(name,str) or not name.strip() or len(name)>32 or not name.isprintable()
+                        or name.strip().casefold() in names):
+                    raise ValueError('invalid_set_name')
+                names.add(name.strip().casefold())
+                limit=data['limits'][k]
+                if type(limit) not in (int,float) or not .001<=limit<=10:
+                    raise ValueError('invalid_stack_limits')
+                if (not isinstance(ids,list) or any(x not in current['groups']['auto'] for x in ids)
+                        or len(ids)!=len(set(ids)) or ids and not any(x in MODEL_BY_ID for x in ids)):
+                    raise ValueError('invalid_set_models')
+                if not ids and db.execute('SELECT 1 FROM chat_stack WHERE tier=? LIMIT 1',(k,)).fetchone():
+                    raise ValueError('custom_set_in_use')
+            clean=dict(groups={k:v for k,v in data['groups'].items() if k!='auto'},
+                       names={k:v.strip() for k,v in data['names'].items() if k!='auto'},limits=data['limits'])
+            db.execute('INSERT OR REPLACE INTO stacks VALUES (4,?)',(json.dumps(clean),))
+
+    def selection(self,tier):
+        if tier in ('auto','custom1','custom2','custom3','custom4','custom5'):
+            m=self.menu()
+            return m['groups'],m['limits']
+        return self.sets(),self.limits()
+
     def choose_set(self, sid, tier):
         from .catalog import PHOTO_SETS
-        if not isinstance(tier,str) or tier not in self.sets() or not self.sets()[tier]:
+        if not isinstance(tier,str) or not self.selection(tier)[0].get(tier):
             raise ValueError('invalid_tier')
         sid=canonical_session(sid)
         with self.journal.connect() as db:
@@ -160,12 +219,13 @@ class Preferences:
         if not row:
             return saved,None,None
         tier=row[0]
-        ids=self.sets()[tier]
+        groups,limits=self.selection(tier)
+        ids=groups[tier]
         if not ids:
             return saved,tier,[]
         primary=next(i for i in ids if i in MODEL_BY_ID)
         return normalize_settings(dict(model=primary,max_estimate_usd=min(
-            saved['max_estimate_usd'],self.limits()[tier]))),tier,ids
+            saved['max_estimate_usd'],limits[tier]))),tier,ids
 
     def effective(self, session_id):
         sid = canonical_session(session_id)
@@ -177,7 +237,7 @@ class Preferences:
         sid = canonical_session(session_id)
         return {'settings': self.effective(sid), 'defaults': self.defaults(),
                 'catalog': model_catalog(), 'key_configured': bool(self.key_available()),
-                'session_id': session_id, 'version': '2.4.0',
+                'session_id': session_id, 'version': '2.5.1',
                 'recovery_warning': ('Общие настройки восстановлены из безопасного снимка. Повторите сохранение общих настроек.'
                                      if self._recovery_defaults() is not None else None),
                 'consent': 'granted' if self.journal.consent_status(sid) else 'required'}

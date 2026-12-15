@@ -41,6 +41,9 @@
       "minimum": 0,
       "type": "number"
     },
+    "negative_prompt": {
+      "type": "string"
+    },
     "num_inference_steps": {
       "maximum": 50,
       "minimum": 4,
@@ -50,6 +53,10 @@
       "maximum": 1,
       "minimum": 0,
       "type": "number"
+    },
+    "seed": {
+      "minimum": 0,
+      "type": "integer"
     },
     "upscale_factor": {
       "maximum": 4,

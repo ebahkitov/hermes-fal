@@ -39,6 +39,40 @@ def check_private(url):
     raise ValueError('private_access_not_verified')
 
 
+def safe_svg(raw):
+    """Serialize a static subset. Disallow active content, external resources and CSS."""
+    import re
+    from xml.etree import ElementTree as ET
+    if len(raw)>4*1024*1024 or b'<!' in raw or b'\x00' in raw:
+        raise ValueError('unsafe_svg')
+    ns='{http://www.w3.org/2000/svg}'
+    root=ET.fromstring(raw.decode('utf-8-sig'))
+    if root.tag!=ns+'svg':
+        raise ValueError('invalid_svg')
+    tags={'svg','defs','g','circle','ellipse','line','path','rect','polygon','polyline',
+          'linearGradient','radialGradient','stop','clipPath','title','desc','text','tspan'}
+    attrs=set(('id viewBox version preserveAspectRatio width height x y x1 y1 x2 y2 r rx ry cx cy fx fy '
+               'fill fill-rule fill-opacity stroke stroke-width stroke-linecap stroke-linejoin stroke-opacity '
+               'stroke-miterlimit stroke-dasharray stroke-dashoffset opacity d points transform clip-path clip-rule '
+               'gradientUnits gradientTransform spreadMethod offset stop-color stop-opacity font-size text-anchor').split())
+    for i,element in enumerate(root.iter()):
+        if i>50000 or element.tag not in {ns+t for t in tags} or not element.attrib.keys()<=attrs:
+            raise ValueError('unsafe_svg')
+        element.tag=element.tag[len(ns):]
+        for k,v in element.attrib.items():
+            if k in ('fill','stroke','clip-path','stop-color') and not re.fullmatch(
+                    r'#[a-fA-F0-9]{3,8}|[a-zA-Z]+|rgba?\([0-9.,% ]+\)|url\(#[A-Za-z0-9_.:-]+\)',v):
+                raise ValueError('unsafe_svg_paint')
+    root.set('xmlns',ns[1:-1])
+    wh=[]
+    for field in ('width','height'):
+        value=root.get(field,'').removesuffix('px')
+        if not value.isdecimal() or not 1<=int(value)<=8192:
+            raise ValueError('invalid_svg_size')
+        wh.append(int(value))
+    return ET.tostring(root,encoding='utf-8'),tuple(wh)
+
+
 class Vault:
     def __init__(self,key,directory):
         self.key=key
@@ -90,11 +124,24 @@ class Vault:
             return self.upload(obj)
         return obj
 
-    def save(self,url):
+    def save(self,url,*,svg=False):
         from .media import dimensions_from_header,MAX_HEADER_BYTES
         raw=self.read(url)
-        wh=dimensions_from_header(raw[:MAX_HEADER_BYTES])
-        path=local_path(self.directory,url).with_suffix('.png' if raw.startswith(b'\x89PNG') else '.jpg' if raw.startswith(b'\xff\xd8') else '.webp')
+        if svg:
+            raw,wh=safe_svg(raw)
+        elif raw.startswith((b'GIF87a',b'GIF89a')):
+            from io import BytesIO
+            from PIL import Image
+            with Image.open(BytesIO(raw)) as animation:
+                wh=animation.size
+                if wh[0]*wh[1]>8294400 or not 2<=animation.n_frames<=16 or wh[0]*wh[1]*animation.n_frames>8294400:
+                    raise ValueError('invalid_animation')
+                for i in range(animation.n_frames):
+                    animation.seek(i)
+                    animation.load()
+        else:
+            wh=dimensions_from_header(raw[:MAX_HEADER_BYTES])
+        path=local_path(self.directory,url).with_suffix('.svg' if svg else '.png' if raw.startswith(b'\x89PNG') else '.jpg' if raw.startswith(b'\xff\xd8') else '.gif' if raw.startswith(b'GIF') else '.webp')
         path.parent.mkdir(parents=True,exist_ok=True)
         with tempfile.NamedTemporaryFile(dir=path.parent,delete=False) as f:
             f.write(raw)

@@ -1,6 +1,6 @@
 name: fal-safe
-version: 2.4.0
-description: FAL Studio AI image tools, illustration series, batch edits, video and per-chat cost controls.
+version: 2.5.1
+description: FAL Studio для ИИ в чате. Автоподбор и 5 личных наборов, генерация и правка изображений, серии, видео, SVG, GIF, слои PSD, оценка цен и контроль расходов.
 author: ebahkitov
 license: MIT
 homepage: https://github.com/ebahkitov/hermes-fal
@@ -25,4 +25,4 @@ config_schema:
   generation_aspect_ratio: {type: str, default: square, choices: [square, landscape, portrait, "4:3", "3:4", "16:9", "9:16", "21:9", "9:21"], label: "Пропорции по умолчанию", description: "square=1:1, landscape=3:2, portrait=2:3. Панель показывает размеры в пикселях."}
   generation_num_images: {type: int, default: 1, label: "Картинок за один запрос", description: "От 1 до 4 отдельных вариантов; каждое изображение учитывается в стоимости."}
   generation_output_format: {type: str, default: png, choices: [png, jpeg, webp], label: "Формат файла"}
-  generation_max_estimate_usd: {type: float, default: 0.20, label: "Порог оценки за запрос, $", description: "Для расчёта по входным данным применяется резерв 2×. Не является лимитом биллинга FAL."}
+  generation_max_estimate_usd: {type: float, default: 0.20, label: "Порог оценки за запрос, $", description: "Для расчёта по входным данным применяется резерв 2×, для GIF — 8×. Не является лимитом биллинга FAL."}

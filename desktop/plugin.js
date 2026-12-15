@@ -247,9 +247,9 @@ function createCatalogClient(bridge, epoch) {
       await checkPluginRpc(bridge, scope, current)
       return unpack(await requestScoped(bridge, scope, `plugin.${PLUGIN}.catalog.get`, stacksOnly?{stacks_only:true}:{ refresh: !!refresh }, current), scope)
     },
-    async stacks(scope, stacks, previous, limits, prior_limits) {
+    async stacks(scope, stacks, previous, limits, prior_limits, names, prior_menu) {
       check(scope)
-      return unpack(await requestScoped(bridge,scope,`plugin.${PLUGIN}.catalog.set`,{stacks,previous,limits,prior_limits,stacks_only:true},current),scope)
+      return unpack(await requestScoped(bridge,scope,`plugin.${PLUGIN}.catalog.set`,prior_menu?{menu:{groups:stacks,limits,names},prior_menu,stacks_only:true}:{stacks,previous,limits,prior_limits,stacks_only:true},current),scope)
     },
     async save(scope, enabledIds, models, retainedIds = []) {
       check(scope)
@@ -453,6 +453,8 @@ function validateValues(draft, catalog) {
 }
 
 function friendlyError(error, writing = false) {
+  if (String(error?.message||error).includes('custom_set_in_use')) return 'Этот набор используется в чате. Сначала переключите его на другой режим.'
+  if (String(error?.message||error).includes('sets_changed_reload')) return 'Наборы уже изменены. Обновите страницу.'
   if (error?.code === 'route_unavailable') return 'Не удалось однозначно определить агента этого чата. Откройте нужный чат или подключение и обновите панель.'
   if (error?.code === 'unsupported_host') return 'Обновите Hermes: эта версия не поддерживает настройки плагина для чата.'
   if (error?.code === 'invalid_budget') return 'Укажите порог оценки от 0,001 до 10 долларов.'
@@ -508,8 +510,8 @@ function nativeSettingsHref(profile) {
 const studioRow = { display: 'flex', flexWrap: 'wrap', gap: 7, alignItems: 'center' }
 const studioStack = { display:'grid', gap:10, minWidth:0, paddingBlock:8 }
 function studioButton(label, fn, disabled = false) {
-  return h('button', { type:'button', onClick:fn, disabled, style:{ border:'1px solid currentColor',
-    borderRadius:8, padding:'5px 9px', background:'transparent', color:'inherit', cursor:disabled?'default':'pointer' } }, label)
+  return h('button', { type:'button', onClick:fn, disabled, style:{ border:0,fontWeight:600,opacity:disabled ? .55 : 1,
+    borderRadius:12, padding:'9px 15px', background:label==='Сохранить наборы'?'#0071e3':'var(--ui-bg-secondary,#eeeef2)', color:label==='Сохранить наборы'?'white':'inherit', cursor:disabled?'default':'pointer' } }, label)
 }
 
 const nativeTitles={
@@ -659,7 +661,7 @@ function photoChoices(catalog, tier, use) {
   return catalog.filter(m=>m.photo_set===tier && (use==='draw' || (m.editing && (use==='edit' || m.supports_mask))))
 }
 
-let requestedTier='economy'
+let requestedTier='auto'
 function RateCard({tariffs,id,special}){
   if(!tariffs||tariffs.missing_key)return h('small',null,tariffs?'Добавьте ключ FAL':'Загрузка цен…')
   const rows=tariffs.examples?.[id], one=rows?.['1']
@@ -692,10 +694,15 @@ function matchesTool(row,filter,checked) {
 
 function StackEditor({snapshot,disabled,onSave,tariffs=null}) {
   const [filter,setFilter]=useState('all')
-  const [tier,setTier]=useState(requestedTier)
+  const initial=snapshot.menu?.groups||{custom:[],...snapshot.stacks}
+  const [tier,setTier]=useState(initial[requestedTier]?requestedTier:(snapshot.menu?'auto':'economy'))
+  const [names,setNames]=useState(snapshot.menu?.names||tierNames)
+  const auto=tier==='auto'
+  const labels=Object.values(names).map(x=>x.trim().toLowerCase())
+  const validNames=labels.every(Boolean)&&new Set(labels).size===labels.length
   const [query,setQuery]=useState('')
-  const [groups,setGroups]=useState({custom:[],...snapshot.stacks})
-  const defaults={custom:.03,...(snapshot.limits||{economy:.03,standard:.10,pro:.50})}
+  const [groups,setGroups]=useState(initial)
+  const defaults=snapshot.menu?.limits||{custom:.03,...(snapshot.limits||{economy:.03,standard:.10,pro:.50})}
   const [limits,setLimits]=useState(defaults)
   const prices=Object.fromEntries(Object.entries(limits).map(([k,v])=>[k,Number(String(v).trim().replace(',','.'))]))
   const validPrices=Object.values(limits).every(v=>/^(?:\d+(?:[.,]\d+)?|[.,]\d+)$/.test(String(v).trim()))&&Object.values(prices).every(v=>Number.isFinite(v)&&v>=.001&&v<=10)
@@ -706,15 +713,23 @@ function StackEditor({snapshot,disabled,onSave,tariffs=null}) {
     const row=byId.get(id)||{}
     return matchesTool(row,filter,ids.includes(id))&&(id+' '+(row.label||'')).toLowerCase().includes(query.trim().toLowerCase())
   })
-  const valid=Object.entries(groups).every(([key,list])=>(key==="custom"&&!list.length)||list.some(id=>byId.has(id)&&!byId.get(id).special))
+  const valid=Object.entries(groups).every(([key,list])=>(key.startsWith("custom")&&!list.length)||list.some(id=>byId.has(id)&&!byId.get(id).special))
   const update=list=>setGroups({...groups,[tier]:list})
   return h('section',{style:{...studioStack,border:'1px solid var(--ui-stroke-secondary)',borderRadius:12,padding:14}},
 
     h('small',null,'Для моделей показана оценка за 1K, для инструментов — тариф за единицу. Итог зависит от запроса.'),
-    h('div',{style:studioRow},...Object.entries(tierNames).map(([id,label])=>
-      h(Button,{key:id,type:'button',size:'sm',variant:tier===id?'primary':'outline',disabled,
-        'aria-pressed':tier===id,onClick:()=>{setQuery('');setFilter('all');setTier(id)}},label+' · '+groups[id].length))),
-    h('label',{style:studioStack},'Порог за запрос, USD · '+tierNames[tier],
+    h('div',{role:'group','aria-label':'Режим FAL',style:{...studioRow,gap:3,background:'var(--ui-bg-secondary,#eeeef2)',borderRadius:14,padding:4}},
+      ...Object.entries(names).map(([id,label])=>
+        h('button',{key:id,type:'button',disabled,'aria-pressed':tier===id,
+          style:{flex:'1 1 clamp(92px, (600px - 100%) * 100, 30%)',minWidth:0,minHeight:36,border:0,borderRadius:10,overflowWrap:'anywhere',fontWeight:600,
+            color:tier===id?'#fff':'inherit',background:tier===id?'#0071e3':'transparent',cursor:'pointer',
+            boxShadow:tier===id?'0 2px 6px #0002':'none'},
+          onClick:()=>{requestedTier=id;setQuery('');setFilter('all');setTier(id)}},(label||'Набор')+' · '+groups[id].length))),
+    snapshot.menu&&!auto&&h('label',{style:studioStack},'Название набора',
+      h('input',{type:'text',maxLength:32,disabled,value:names[tier],onChange:e=>setNames({...names,[tier]:e.target.value}),
+        style:{width:'100%',boxSizing:'border-box',padding:8,borderRadius:8,border:'1px solid var(--ui-stroke-secondary)'}})),
+    !validNames&&h('span',{role:'alert'},'Введите разные непустые названия.'),
+    h('label',{style:studioStack},'Порог за запрос, USD · '+names[tier],
       h('input',{key:tier,type:'text',inputMode:'decimal',disabled,value:limits[tier],
         style:{width:'100%',boxSizing:'border-box',padding:8,borderRadius:6,border:'1px solid var(--ui-stroke-secondary)'},
         onChange:e=>setLimits({...limits,[tier]:e.target.value})})),
@@ -727,19 +742,27 @@ function StackEditor({snapshot,disabled,onSave,tariffs=null}) {
         ...Object.entries({all:'Все возможности',chosen:'Только выбранные',create:'Создание',edit:'Правка фото',mask:'По маске',upscale:'Увеличение',layers:'Слои'})
           .map(([value,label])=>h('option',{key:value,value},label))),
       h('small',null,'Найдено · '+visible.length)),
-    h('small',null,'Первая совместимая модель имеет приоритет. Добавьте хотя бы одну модель генерации. Пустой пользовательский набор отключён.'),
+    h('small',null,auto?'ИИ выбирает из всего каталога с учётом задачи и цены. Для ручного выбора откройте набор.':'Первая совместимая модель имеет приоритет. Добавьте хотя бы одну модель генерации. Пустой пользовательский набор отключён.'),
     !visible.length&&h('small',{role:'status'},'Совпадений нет. Измените поиск или фильтр.'),
-    h('div',{style:{maxHeight:'min(46vh, 500px)',overflowY:'auto',minWidth:0}},...visible.map(id=>{
-      const checked=ids.includes(id),row=byId.get(id)
-      return h('div',{key:id,style:{...studioRow,justifyContent:'space-between',padding:'6px 10px',borderRadius:12,background:checked?'var(--ui-bg-secondary, #edf2fb)':'transparent'}},
-        h('div',{style:{display:'grid',gap:3,flex:'1 1 210px',minWidth:0,overflowWrap:'anywhere'}},
-        h('label',{style:{overflowWrap:'anywhere'}},h('input',{type:'checkbox',disabled,checked,
-          onChange:()=>update(checked?ids.filter(x=>x!==id):[...ids,id])}),' ',row?.label||id),
-        h(RateCard,{tariffs,id,special:row?.special})),
-        checked&&!row?.special&&id!==ids[0]?h('button',{type:'button',disabled,title:'На первое место','aria-label':'На первое место',onClick:()=>update([id,...ids.filter(x=>x!==id)]),style:{background:'transparent',color:'var(--ui-accent,#3478ce)',cursor:'pointer',border:0,fontSize:13,padding:6}},'↑ Приоритет'):null)
-    })),
-    !valid&&h('span',{role:'alert'},'Добавьте модель генерации в каждый набор.'),
-    studioButton('Сохранить наборы',()=>onSave(groups,prices),disabled||!valid||!validPrices||(JSON.stringify(groups)===JSON.stringify({custom:[],...snapshot.stacks})&&JSON.stringify(prices)===JSON.stringify(defaults))))
+    h('div',{style:{maxHeight:'min(49vh,540px)',overflow:'auto',border:'1px solid var(--ui-stroke-secondary,#8883)',borderRadius:16}},
+      h('table',{'aria-label':'Модели и цены FAL',style:{borderCollapse:'separate',borderSpacing:0,width:'100%',tableLayout:'fixed',textAlign:'left',fontSize:13}},
+        h('thead',null,h('tr',null,...['Модель','Возможности','Цена, USD'].map((title,i)=>
+          h('th',{key:title,scope:'col',style:{position:'sticky',top:0,zIndex:1,background:'var(--ui-bg-secondary,#eeeef2)',padding:'10px 8px',fontSize:12,overflowWrap:'anywhere',width:['35%','27%','38%'][i]}},title)))),
+        h('tbody',null,...visible.map(id=>{
+          const checked=ids.includes(id),row=byId.get(id)||{}
+          const cell={padding:'12px 8px',borderTop:'1px solid var(--ui-stroke-secondary,#8882)',overflowWrap:'anywhere',verticalAlign:'middle'}
+          const features=Object.entries({create:'Создание',edit:'Правка',mask:'Маска',layers:'Слои',upscale:'Увеличение'}).filter(([k])=>matchesTool(row,k,checked))
+          return h('tr',{key:id,style:{background:!auto&&checked?'rgba(0,122,255,.07)':'transparent'}},
+            h('td',{style:cell},h('label',{style:{display:'flex',gap:8,alignItems:'center',fontWeight:600,cursor:auto?'default':'pointer'}},
+              !auto&&h('input',{type:'checkbox',disabled,checked,style:{width:17,height:17,flexShrink:0,accentColor:'#007aff'},
+                onChange:()=>update(checked?ids.filter(x=>x!==id):[...ids,id])}),row.label||id),
+              !auto&&checked&&!row.special&&id!==ids[0]&&h('button',{type:'button',disabled,onClick:()=>update([id,...ids.filter(x=>x!==id)]),
+                style:{background:'transparent',color:'var(--ui-accent,#0071e3)',cursor:'pointer',border:0,fontSize:12,padding:5}},'↑ Приоритет')),
+            h('td',{style:cell},h('div',{style:{...studioRow,gap:4}},...features.map(([k,label])=>h('span',{key:k,style:{background:'var(--ui-bg-secondary,#eeeef2)',padding:'3px 7px',borderRadius:9,fontSize:11,maxWidth:'100%'}},label)))),
+            h('td',{style:{...cell,fontVariantNumeric:'tabular-nums'}},h(RateCard,{tariffs,id,special:row.special})))
+        })))),
+    !valid&&h('span',{role:'alert'},'Добавьте модель генерации в каждый непустой набор.'),
+    studioButton('Сохранить наборы',()=>onSave(groups,prices,names),disabled||!valid||!validPrices||!validNames||(JSON.stringify(names)===JSON.stringify(snapshot.menu?.names||tierNames)&&JSON.stringify(groups)===JSON.stringify(initial)&&JSON.stringify(prices)===JSON.stringify(defaults))))
 }
 
 function FalPanel() {
@@ -833,17 +856,18 @@ function FalPanel() {
     host.navigate(nativeSettingsHref(scope.profile))
   }
   const active = !!sessionId && scopeReady && !loading && snapshot?.image_source === 'fal'
+  const names=snapshot?.set_names||tierNames
   const title = !sessionId ? 'FAL · откройте чат' : loading ? 'FAL · загрузка параметров…'
-    : active ? 'FAL · '+(tierNames[snapshot.stack]||'Подключено')+(snapshot.key_configured?'':' · Нет ключа') : 'FAL выключен · Только генератор чата'
+    : active ? 'FAL · '+(names[snapshot.stack]||'Прежние настройки')+(snapshot.key_configured?'':' · Нет ключа') : 'FAL выключен · Только генератор чата'
   const controls = []
   if (draft && snapshot) {
     controls.push(h('div',{key:'tiers',style:{display:'grid',gridTemplateColumns:'repeat(2,minmax(0,1fr))',gap:6}},
-      ...Object.entries(tierNames).map(([id,label])=>{
+      ...Object.entries(names).map(([id,label])=>{
         const chosen=active && snapshot.stack===id
         return h('button',{key:id,type:'button','aria-pressed':chosen,disabled:disabled||chosen,
-          onClick:()=>{if(id==='custom'&&!snapshot.custom_ready){requestedTier='custom';setExpanded(false);host.navigate(pluginSettingsHref(PLUGIN))}else return act('stack',id)},style:{overflowWrap:'anywhere',background:chosen?'#225edb':'var(--ui-bg-secondary, #edf1f8)',
+          onClick:()=>{if(snapshot.ready_sets?!snapshot.ready_sets.includes(id):id==='custom'&&!snapshot.custom_ready){requestedTier=id;setExpanded(false);host.navigate(pluginSettingsHref(PLUGIN))}else return act('stack',id)},style:{overflowWrap:'anywhere',background:chosen?'#0071e3':'var(--ui-bg-secondary, #edf1f8)',
             color:chosen?'white':'var(--ui-text-primary)',border:'1px solid var(--ui-stroke-secondary)',
-            borderRadius:9,padding:'11px 2px',fontWeight:600,cursor:chosen?'default':'pointer'}},label)
+            borderRadius:13,padding:'12px 6px',fontWeight:600,cursor:chosen?'default':'pointer'}},label)
       })))
     controls.push(h('small',{key:'note'},active
       ? (snapshot.stack?'Hermes подберёт модель по задаче.'+(snapshot.effective_limit?' Порог $'+snapshot.effective_limit+' за запрос.':''):'Сохранены прежние параметры. Выберите набор для автоподбора.')
@@ -869,7 +893,7 @@ function FalPanel() {
       h('div', { style: { display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'center' } },
         h(Button, { type: 'button', size: 'sm', variant: 'text', onClick: openSettings }, 'Ключ и настройки'),
         h(Button, { type: 'button', size: 'sm', variant: 'text', disabled: loading || pending, onClick: () => setRefresh(value => value + 1) }, 'Обновить'),
-        h(Button, {type:'button',size:'sm',variant:'text',onClick:()=>{requestedTier=snapshot?.stack||'economy';setExpanded(false);host.navigate(pluginSettingsHref(PLUGIN))}},'Настроить наборы')
+        h(Button, {type:'button',size:'sm',variant:'text',onClick:()=>{requestedTier=snapshot?.stack||'auto';setExpanded(false);host.navigate(pluginSettingsHref(PLUGIN))}},'Настроить наборы')
       )
     ) : null
   )
@@ -931,7 +955,7 @@ function FalSettingsPage() {
     void load()
     return () => { ticket.current += 1; billingTicket.current += 1; loadedScope.current = null }
   }, [profile, connection, gateway, epoch])
-  const save = async (groups,limits) => {
+  const save = async (groups,limits,names) => {
     const scope = loadedScope.current
     if (lock.current || !snapshot || !catalogApi.current(scope)) return
     const ownTicket = ++ticket.current
@@ -940,7 +964,7 @@ function FalSettingsPage() {
     setError('')
     setMessage('')
     try {
-      const result = await catalogApi.stacks(scope,groups,snapshot.stacks,limits,snapshot.limits)
+      const result = await catalogApi.stacks(scope,groups,snapshot.stacks,limits,snapshot.limits,names,snapshot.menu)
       if (ownTicket !== ticket.current || !catalogApi.current(scope)) return
       setSnapshot(result)
       setMessage('Наборы сохранены.')
@@ -1001,8 +1025,7 @@ function FalSettingsPage() {
   }
   const panel={...studioStack,border:'1px solid var(--ui-stroke-secondary)',borderRadius:14,padding:14}
   const money=n=>Number.isFinite(n)?'$'+n.toLocaleString('ru-RU',{maximumFractionDigits:8}):'—'
-  return h('section',{'aria-label':'Настройки FAL',style:{...studioStack,maxWidth:840,margin:'0 auto',padding:16}},
-    h('h2',{style:{margin:0}},'FAL — изображения'),
+  return h('section',{'aria-label':'Настройки FAL',style:{...studioStack,maxWidth:920,margin:'0 auto',padding:16,fontFamily:'-apple-system, BlinkMacSystemFont, Segoe UI, sans-serif',gap:15}},
     h('section',{style:panel},
       h('strong',null,'Подключение'),
       h('div',{style:studioRow},
@@ -1016,12 +1039,12 @@ function FalSettingsPage() {
         Object.keys(tariffs.rates||{}).length?'Соединение с FAL проверено по тарифам.':'Тарифы не получены. Проверьте подключение и ключ FAL.')),
     h('div',{style:{...studioRow,justifyContent:'space-between',marginTop:8}},
       h('strong',null,'Наборы моделей'),
-      h(Button,{type:'button',size:'sm',variant:'outline',disabled:pending||balanceBusy,onClick:()=>{if(!lock.current)void load(true)}},'Обновить каталог')),
+      h(Button,{type:'button',size:'sm',variant:'outline',style:{borderRadius:12,padding:'8px 14px',background:'var(--ui-bg-secondary,#eeeef2)',color:'inherit',border:0,fontWeight:600},disabled:pending||balanceBusy,onClick:()=>{if(!lock.current)void load(true)}},'Обновить каталог')),
     pending&&h('small',{role:'status'},'Обновляем данные…'),
     error&&h('span',{role:'alert'},error),
     message&&h('span',{role:'status'},message),
 
-    ready&&snapshot.stacks&&h(StackEditor,{key:JSON.stringify([profile,connection,epoch,snapshot.stacks,snapshot.limits]),snapshot,tariffs,disabled:pending||balanceBusy,onSave:save}),
+    ready&&snapshot.stacks&&h(StackEditor,{key:JSON.stringify([profile,connection,epoch,snapshot.menu,snapshot.stacks,snapshot.limits]),snapshot,tariffs,disabled:pending||balanceBusy,onSave:save}),
     h('section',{style:panel},
       h('strong',null,'Расходы профиля'),
       usage&&h('div',{style:studioStack},

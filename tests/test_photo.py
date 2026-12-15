@@ -27,6 +27,101 @@ class Photo(unittest.TestCase):
     def posts(self):
         return [p for method, _, p in self.c.calls if method == 'POST']
 
+    def test_static_svg(self):
+        from importlib import import_module
+        safe=import_module(core.__package__+'.privacy').safe_svg
+        def image(body):
+            return b'<svg xmlns="http://www.w3.org/2000/svg" width="32" height="48">'+body+b'</svg>'
+        cleaned,size=safe(image(b'<path d="M1 1L4 2" fill="#abc" />'))
+        self.assertEqual(size,(32,48))
+        self.assertIn(b'<path',cleaned)
+        for payload in [b'<script/>',b'<g onclick="run()"/>',b'<image href="https://example.com"/>',
+                        b'<path fill="url(https://example.com)"/>',b'<style/>',b'<foreignObject/>']:
+            with self.assertRaises(ValueError):
+                safe(image(payload))
+
+    def test_schedule_only_for_reviewed_rates_and_full_inputs(self):
+        c=core.Client('fixture')
+        def price(model,body,unit,amount,error='estimate_not_supported'):
+            row=dict(unit=unit,currency='USD',unit_price=amount)
+            with patch.object(c,'validate_request'),patch.object(core,'preflight',return_value=dict(ok=True,prices=[row])),patch.object(core,'input_estimate',side_effect=core.PreflightError(error)):
+                return c.quote(body,model,1)
+        self.assertEqual(price(core.SPECIAL['ideogram'],dict(rendering_speed='QUALITY',num_images=2),'images',.03)['estimated_usd'],.18)
+        self.assertEqual(price(core.SPECIAL['recraft'],dict(style='vector_illustration'),'images',.04)['estimated_usd'],.08)
+        for unit,amount,err in [('images',.04,'estimate_partial'),('units',.04,'estimate_not_supported'),('images',.07,'estimate_not_supported')]:
+            with self.assertRaises(core.SafeError):
+                price(core.SPECIAL['recraft'],{},unit,amount,err)
+        with self.assertRaises(core.SafeError):
+            price(core.SPECIAL['clarity'],dict(image_url='not an image',upscale_factor=2),'megapixels',.03)
+        with self.assertRaises(core.SafeError):
+            price('openai/gpt-image-2',{},'units',1)
+        with patch.object(c,'validate_request'),patch.object(core,'preflight',return_value=dict(ok=True,prices=[dict(unit='units',unit_price=1,currency='USD')])),patch.object(core,'input_estimate',return_value=dict(estimated_usd=.008645,planning_usd=.01729)):
+            model='openai/gpt-image-2.6/flare/text-to-image'
+            self.assertEqual(c.quote(dict(output_format='gif'),model,.1)['planning_usd'],.06916)
+            with self.assertRaises(core.SafeError):
+                c.quote(dict(output_format='gif'),model,.04)
+
+    def test_partial_job_no_resubmit(self):
+        actual=self.c.request
+        def respond(*a):
+            r=actual(*a)
+            if 'images' in r:
+                r['images']=r['images'][:1]
+                r['has_nsfw_concepts']=[False]
+            return r
+        self.c.request=respond
+        settings=dict(self.s,num_images=2)
+        for _ in range(2):
+            r=self.e.generate('sun',settings=settings,request_token='two')
+            self.assertTrue(r['partial'])
+            self.assertEqual(len(r['images']),1)
+            self.assertFalse(r['retry_generation'])
+        self.assertEqual(len(self.posts()),1)
+
+    def test_controls(self):
+        render=importlib.import_module(core.__package__+'.render')
+        row=catalog.MODEL_BY_ID['fal-ai/nano-banana-2']
+        opts={'history':['first edit','first reply']}
+        render.check(opts,row,None,{},True,None)
+        for value in (opts,{'history':[]}):
+            p={'payload':{}}
+            render.apply(p,value)
+            self.assertEqual(bool(p['payload'].get('history')),bool(value['history']))
+        with self.assertRaises(ValueError):
+            render.check(opts,row,None,{},False,None)
+        with self.assertRaises(ValueError):
+            render.check({'colors':['#12345g']},row,'recraft',{},False,None)
+        gpt=dict(self.s,model='openai/gpt-image-2.6/flare/text-to-image')
+        r=self.e.prepare('sun',settings=gpt,native={'output_format':'gif','frame_count':16})
+        self.assertEqual(r['error_type'],'gif_frame_pixel_budget')
+        r=self.e.prepare('sun',settings=gpt,native={'output_format':'gif','frame_count':4,'frame_duration_ms':100})
+        self.assertEqual(r['payload']['frame_count'],4)
+        r=self.e.prepare('sun',settings=gpt,native={'output_format':'svg','svg_model':'gpt-5.5'})
+        self.assertEqual(r['payload']['svg_model'],'gpt-5.5')
+
+    def test_psd_local(self):
+        try:
+            from PIL import Image
+        except ImportError:
+            self.skipTest('Pillow optional for PSD')
+        psd=importlib.import_module(core.__package__+'.psd')
+        paths=[self.j.path.parent/x for x in ('base.png','front.png')]
+        Image.new('RGBA',(12,12),'blue').save(paths[0])
+        layer=Image.new('RGBA',(12,12))
+        layer.putpixel((1,1),(255,0,0,255))
+        layer.save(paths[1])
+        result=psd.write_layers(self.j.path.parent,paths)
+        with Image.open(result['psd']) as doc:
+            self.assertEqual(doc.n_frames,2)
+            self.assertEqual(doc.getpixel((1,1))[:3],(255,0,0))
+            self.assertEqual(doc.getpixel((0,0))[:3],(0,0,255))
+            doc.seek(2)
+            self.assertEqual(doc.convert('RGBA').getpixel((0,0))[3],0)
+        self.assertFalse(psd.export(self.j,'other',['unknown'])['success'])
+        Image.new('RGBA',(5,12)).save(paths[0])
+        with self.assertRaises(ValueError):
+            psd.write_layers(self.j.path.parent,paths)
+
     def test_batch_is_explicit_and_deduplicated(self):
         result = self.go()
         self.assertTrue(result['success'], result)

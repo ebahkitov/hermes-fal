@@ -47,6 +47,19 @@ def contract(endpoint,schema):
             safe[key]=next(p for p in fields[key]['anyOf'] if p.get('type')=='string' and p.get('enum'))
         else:
             safe[key]=normalize_property(fields[key])
+    extras={'ideogram':['color_palette','style_codes'],'recraft':['colors']}
+    for op,keys in extras.items():
+        if endpoint==SPECIAL[op]:
+            for key in keys:
+                if key in fields:
+                    safe[key]=normalize_property(fields[key])
+            for part in fields['image_size'].get('anyOf',[]):
+                if part.get('$ref')=='#/components/schemas/ImageSize':
+                    part=schema['components']['schemas'].get('ImageSize',{})
+                props=part.get('properties',{})
+                if part.get('type')=='object' and all(props.get(k,{}).get('type')=='integer' for k in ('width','height')):
+                    safe['image_size']={**safe['image_size'],'type':'size_or_preset','dimensions':props}
+                    break
     return dict(required=rows[0].get('required',[]),properties=safe)
 
 

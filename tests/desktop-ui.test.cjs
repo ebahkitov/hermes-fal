@@ -799,3 +799,29 @@ test('prices follow model presets including intermediate sizes and unit fallback
   tariffs.examples.x[8]={create:.072}
   assert.match(show(),/8192 × 8192/)
 })
+
+test('Auto is fixed, all five sets can be named and saved with a model',()=>{
+  const prior=sandbox.useState, state=[]
+  let index=0, saved
+  sandbox.useState=v=>{const i=index++; if(!(i in state))state[i]=v;return [state[i],x=>{state[i]=x}]}
+  const keys=['auto','custom1','custom2','custom3','custom4','custom5']
+  const map=f=>Object.fromEntries(keys.map((k,i)=>[k,f(i)]))
+  const menu={names:map(i=>i?'Набор '+i:'Авто'),groups:map(i=>i?[]:['test']),limits:map(()=>.1)}
+  const all=n=>!n||typeof n!=='object'?[]:[n,...(n.props?.children||[]).flat(Infinity).flatMap(all)]
+  function render(){index=0;return all(api.StackEditor({snapshot:{menu,choices:[{id:'test',label:'A'}]},onSave:(...args)=>{saved=args}}))}
+  const input=type=>render().find(n=>n.props.type===type)
+  try {
+    assert.equal(input('checkbox'),undefined)
+    assert.ok(render().some(n=>n.type==='table'))
+    for(let i=1;i<=5;i++){
+      render().find(n=>n.props.children.includes('Набор '+i+' · 0')).props.onClick()
+      render().find(n=>n.props.maxLength===32).props.onChange({target:{value:'Фото '+i}})
+      input('checkbox').props.onChange()
+    }
+    const save=render().find(n=>n.props.children.includes('Сохранить наборы'))
+    assert.ok(!save.props.disabled)
+    save.props.onClick()
+    assert.equal(saved[2].custom5,'Фото 5')
+    assert.ok(keys.every(k=>saved[0][k][0]==='test'))
+  }finally{sandbox.useState=prior}
+})

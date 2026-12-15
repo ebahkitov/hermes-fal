@@ -129,6 +129,8 @@ def load_live_contract(endpoint):
     for k in FIELDS.get(endpoint,{}):
         if k in inputs:
             contract['properties'][k]=normalize_property(inputs[k])
+    if endpoint in ('fal-ai/nano-banana-2/edit','fal-ai/nano-banana-pro/edit') and 'history' in inputs:
+        contract['properties']['history']=normalize_property(inputs['history'])
     if 'markup_image_url' in inputs and endpoint in ('openai/gpt-image-2.6/sunburst/edit','openai/gpt-image-2.6/flare/edit'):
         contract['properties']['markup_image_url']=normalize_property(inputs['markup_image_url'])
     return contract
@@ -143,6 +145,11 @@ def validate_request_values(payload, contract):
         if prop is None:
             raise ValueError('provider_no_longer_accepts_input')
         kind=prop.get('type')
+        if kind=='size_or_preset' and not isinstance(value,str):
+            if (not isinstance(value,dict) or set(value)!={'width','height'} or any(
+                    type(v) is not int or v<max(1,prop['dimensions'][k].get('minimum',1))
+                    or v>prop['dimensions'][k].get('maximum',2048) for k,v in value.items())):
+                raise ValueError('invalid_provider_input_type')
         if kind=='boolean' and type(value) is not bool:
             raise ValueError('invalid_provider_input_type')
         if kind=='integer' and type(value) is not int:

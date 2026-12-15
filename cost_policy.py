@@ -81,9 +81,12 @@ def chat_scope(groups, limits, ceiling, monthly):
     bounds = {key:min(value, ceiling) for key,value in limits.items()}
     encoded = json.dumps([groups,bounds,monthly],sort_keys=True).encode()
     grant = 'chat-v1:' + hashlib.sha256(encoded).hexdigest()
+    labels={'auto':'Авто','economy':'Эконом','standard':'Средний','pro':'Топ','custom':'Пользовательский',
+            **{'custom'+str(i):'Набор '+str(i) for i in range(1,6)}}
+    summary=', '.join(f'{labels[k]} ${bounds[k]:g}' for k in groups if groups[k])
     text = ('Разрешить в этом чате текущий заказ и последующие явно запрошенные изображения '
             'без повторных вопросов при переключении наборов? Порог на одно изображение с резервом '
-            f'Эконом ${bounds["economy"]:g}, Средний ${bounds["standard"]:g}, Топ ${bounds["pro"]:g}, Пользовательский ${bounds["custom"]:g}. '
+            f'{summary}. '
             'Серия до 12 изображений оплачивается за каждое. '
             + (f'Лимит на месяц ${monthly:g}. ' if monthly is not None else 'Месячный лимит не установлен. ')
             + 'Модель и тариф могут меняться в этих пределах. Только текущий заказ может включать '

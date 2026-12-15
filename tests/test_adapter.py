@@ -120,6 +120,91 @@ class AdapterTests(unittest.TestCase):
     def generation(self, args):
         return json.loads(self.ctx.tools['fal_safe_generate']['handler'](args))
 
+    def test_auto_and_five_named_sets(self):
+        import copy
+        rpc=self.ctx.rpcs
+        get=lambda:rpc['catalog.get']({'stacks_only':True})['menu']
+        old=get()
+        self.assertEqual(len(old['groups']['auto']),27)
+        sid='chat-authoritative'
+        switch=lambda t,s=sid:rpc['settings.set'](dict(scope='chat',stack=t),session_id=s)
+        switch('auto')
+        with self.assertRaises(ValueError):
+            switch('custom1')
+        menu=copy.deepcopy(old)
+        for i in range(1,6):
+            slot='custom'+str(i)
+            menu['names'][slot]='Фото '+str(i)
+            menu['groups'][slot]=[old['groups']['auto'][i]]
+        save=lambda m,p:rpc['catalog.set'](dict(menu=m,prior_menu=p))
+        save(menu,old)
+        self.assertEqual(get(),menu)
+        with self.assertRaises(ValueError):
+            save(menu,old)
+        for k in menu['names']:
+            self.assertEqual(switch(k)['stack'],k)
+            info=json.loads(self.ctx.tools['fal_safe_photo']['handler'](dict(operation='inventory')))
+            self.assertEqual(info['tier'],k)
+            self.assertEqual(info['sets'][k],menu['groups'][k])
+            self.assertEqual(info['set_names'],menu['names'])
+        switch('auto','other')
+        self.assertEqual(rpc['settings.get']({},session_id=sid)['stack'],'custom5')
+        bad=copy.deepcopy(menu)
+        bad['groups']['custom5']=[]
+        with self.assertRaises(ValueError):
+            save(bad,menu)
+        switch('auto')
+        save(bad,menu)
+        self.assertEqual(get(),bad)
+        with self.assertRaises(ValueError):
+            switch('custom5')
+
+    def test_auto_does_not_ignore_render_or_native(self):
+        sid='chat-authoritative'
+        self.ctx.rpcs['settings.set'](dict(scope='chat',stack='auto'),session_id=sid)
+        with patch.object(self.adapter.Client,'quote',return_value=dict(estimated_usd=.01,planning_usd=.02)) as quote:
+            def preview(**kw):
+                result=self.generation(dict(prompt='blue',quote_only=True,**kw))
+                self.assertTrue(result['success'],result)
+                self.assertFalse(result['inference_submitted'])
+                return result
+            self.assertEqual(preview(render={'quality':'xhigh'})['quality'],'xhigh')
+            self.assertEqual(preview(native={'output_format':'gif'})['frame_count'],4)
+            self.assertEqual(preview(native={'output_format':'svg'})['output_format'],'svg')
+            result=preview(operation='ideogram',render={'width':1024,'height':1024,'palette':'MAGIC'})
+            self.assertEqual(result['width'],1024)
+            self.assertEqual(quote.call_args.args[0]['color_palette'],{'name':'MAGIC'})
+            preview(operation='recraft',render={'colors':['#123456']})
+            self.assertNotIn('sync_mode',quote.call_args.args[0])
+            self.assertEqual(quote.call_args.args[0]['colors'],[dict(r=18,g=52,b=86)])
+            result=preview(model_id='openai/gpt-image-2.6/flare/text-to-image',
+                           requested_resolution=3840,render={'width':3840,'height':2048})
+            self.assertEqual(result['width'],3840)
+            self.assertFalse(self.generation(dict(prompt='blue',quote_only=True,
+                model_id='fal-ai/flux/schnell',render={'quality':'xhigh'}))['success'])
+
+    def test_exact_quote_and_controls(self):
+        sid='chat-authoritative'
+        self.ctx.rpcs['settings.set'](dict(scope='chat',stack='auto'),session_id=sid)
+        model='openai/gpt-image-2.6/flare/text-to-image'
+        engine=self.adapter.Engine(Mock(),self.adapter.Journal(self.adapter.data_directory()),lambda n:'decline',sid)
+        engine.client.quote.return_value=dict(estimated_usd=.01,planning_usd=.02)
+        with patch.object(self.adapter,'make_engine',return_value=engine):
+            def quote(**opts):
+                return self.generation(dict(model_id=model,prompt='fox',quote_only=True,render=opts))
+            for q in ('xhigh','max'):
+                result=quote(width=1920,height=1088,quality=q,num_images=2)
+                self.assertTrue(result['success'],result)
+                p=engine.client.quote.call_args.args[0]
+                self.assertEqual(p['quality'],q)
+                self.assertEqual(p['image_size'],dict(width=1920,height=1088))
+                self.assertEqual(p['num_images'],2)
+                self.assertEqual(result['quote']['planning_usd'],.02)
+            for pair in [(4000,2000),(1920,1080),(3840,3840),(3200,800)]:
+                self.assertFalse(quote(width=pair[0],height=pair[1])['success'])
+            self.assertEqual(engine.client.quote.call_count,2)
+            engine.client.request.assert_not_called()
+
     def test_custom_stack_and_pair_repeat(self):
         sid='chat-authoritative'
         rpc=self.ctx.rpcs
@@ -514,7 +599,7 @@ class AdapterTests(unittest.TestCase):
         self.assertIn('layers',info['specialists'])
         self.assertNotIn('publication',info['workflow'])
         operations=self.ctx.tools['fal_safe_photo']['schema']['parameters']['properties']['operation']['enum']
-        self.assertEqual(set(operations),{'inventory','rates','capabilities','plan','review'})
+        self.assertEqual(set(operations),{'inventory','rates','capabilities','plan','review','psd'})
         self.assertGreater(info['outputs_per_request'],0)
         self.assertEqual(set(self.ctx.tools), {'fal_safe_generate', 'fal_safe_status','fal_safe_photo','chat_image_generate'})
         self.assertEqual(set(self.ctx.hooks), {'pre_llm_call','pre_tool_call'})
@@ -532,7 +617,7 @@ class AdapterTests(unittest.TestCase):
         self.assertEqual(entry['toolset'], 'fal_safe')
         self.assertEqual(entry['requires_env'], ['FAL_KEY'])
         schema = entry['schema']['parameters']
-        self.assertEqual(set(schema['properties']), {'quote_only','prompt', 'requested_resolution','reference_images','mask_image','media','batch_images','series_prompts','markup_image','native','operation','one_time','model_id','character_reference','paired_edit','scene_sources','scene_ratios','order_usd'})
+        self.assertEqual(set(schema['properties']), {'render','quote_only','prompt', 'requested_resolution','reference_images','mask_image','media','batch_images','series_prompts','markup_image','native','operation','one_time','model_id','character_reference','paired_edit','scene_sources','scene_ratios','order_usd'})
         self.assertEqual(schema['required'], ['prompt'])
         self.assertIs(schema['additionalProperties'], False)
         self.assertEqual(schema['properties']['prompt']['maxLength'], 4000)
@@ -543,6 +628,7 @@ class AdapterTests(unittest.TestCase):
     def test_rpc_uses_authoritative_keyword_session_not_spoofed_params(self):
         preferences = Mock()
         preferences.stack.return_value=({},None,None)
+        preferences.menu.return_value={'names':{},'groups':{}}
         for method in ('snapshot', 'set', 'reset', 'revoke'):
             getattr(preferences, method).return_value = {'session_id': 'authorized-chat'}
         params = {'session_id': 'spoofed-chat', 'scope': 'defaults', 'values': {'quality': 'high'}}
