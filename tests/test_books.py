@@ -12,6 +12,32 @@ rates=importlib.import_module(core.__package__+'.rate_card')
 
 
 class Tests(unittest.TestCase):
+    def test_submit_with_private_media(self):
+        from unittest.mock import patch
+        import json
+        client=core.Client("fixture")
+        client.vault=Mock()
+        client.vault.payload.return_value={"image_urls":["https://private.invalid/image"]}
+        data={"image_urls":["data:image/png;base64,AAAA"], "prompt":"fixture"}
+        self.assertNotEqual(data,client.protected(data))
+        with patch.object(core.urllib.request,'build_opener') as op:
+            op.return_value.open.return_value.__enter__.return_value.read.return_value=b'{}'
+            client.request('POST',core.QUEUE+'bytedance/seedream/v5/pro/edit',data)
+            req=op.return_value.open.call_args.args[0]
+            self.assertEqual(json.loads(req.data),data)
+            self.assertIn('forbid',req.get_header('X-fal-object-lifecycle-preference'))
+            self.assertEqual(req.get_header('X-fal-store-io'),'0')
+            client.vault.payload.assert_called_once()
+
+    def test_common_prompt_once(self):
+        batch=importlib.import_module(core.__package__+'.batch')
+        common="shared "*160
+        series=[str(i)+'\n'+common for i in range(10)]
+        head,unique=batch.split_common(series)
+        self.assertEqual(head,common)
+        self.assertEqual([u+'\n'+head for u in unique],series)
+        self.assertEqual(batch.split_common(['foo','bar']),('', ['foo','bar']))
+
     def test_privacy(self):
         from unittest.mock import patch
         from urllib.error import HTTPError

@@ -7,6 +7,16 @@ from .core import Client, SafeError, failure
 from .studio import options, totals
 
 
+def split_common(prompts):
+    """Factor only an identical complete suffix after a scene line."""
+    if len(prompts) >= 2:
+        parts = [line.partition('\n') for line in prompts]
+        shared = parts[0][2]
+        if shared and all(tail == shared for _, _, tail in parts):
+            return shared, [scene for scene, _, _ in parts]
+    return '', prompts
+
+
 def run_batch(engine, items, settings, token, active, requested_resolution=None, native=None, order_usd=None, ratios=None):
     if (not isinstance(token, str) or not token.strip() or len(token) > 512
             or not isinstance(items, list) or not 2 <= len(items) <= 12
@@ -65,11 +75,14 @@ def run_batch(engine, items, settings, token, active, requested_resolution=None,
         with engine.journal.connect() as db:
             if totals(db, engine.session)[1] + total > Decimal(str(cap)):
                 return failure('batch_over_monthly_limit', inference_submitted=False)
+    shared, scenes = split_common([p['payload']['prompt'] for p, _, _ in plans])
     summary = []
+    if shared:
+        summary.append('Общий текст после каждой сцены: ' + json.dumps(shared, ensure_ascii=False))
     for i, (p, refs, quote) in enumerate(plans, 1):
         size = f"{p['width']}×{p['height']}" if p['width'] else str(p['settings']['resolution'])
         summary.append(f"{i}. {p['model']} · {size} · {len(refs)} фото · {quote['estimated_usd']} USD · "
-                       + json.dumps(p['payload']['prompt'], ensure_ascii=False))
+                       + json.dumps(scenes[i-1], ensure_ascii=False))
     notice = (f"Разрешить одну серию из {len(plans)} операций? Резерв {total} USD. "
               f"{settings['quality']} · {settings['output_format']} · по 1 результату · фильтр включён. "
               "Это оценка. Остановка при первой ошибке. Автоповтора нет.\n" + '\n'.join(summary))

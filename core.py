@@ -143,8 +143,9 @@ class Client:
                           for root in roots)
             if method != 'GET' or not allowed:
                 raise SafeError('unsupported_request')
-        if method=='POST':
-            payload=self.protected(payload)
+        # Only the pricing API needs vault URLs. Inference workers cannot
+        # read owner-only URLs. Send validated image data inline, retaining
+        # private output headers and never falling back to public links.
         body = json.dumps(payload).encode() if payload is not None else None
         req = urllib.request.Request(url, data=body, method=method, headers={
             'Authorization': 'Key ' + self.key, 'Content-Type': 'application/json',
