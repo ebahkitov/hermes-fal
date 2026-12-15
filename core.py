@@ -469,7 +469,9 @@ class Engine:
             if not custom:
                 notice=notice.split('Разрешить эту')[0]+json.dumps(payload['prompt'],ensure_ascii=False)
             notice=extra_notice+'Разрешить только этот запрос без изменения лимитов?\n'+notice
-        chat_scope=policy.scope if policy and batch is None else None
+        if prepared.get('outside_stack'):
+            notice='Разовый инструмент вне набора. Набор и лимиты не изменятся.\n'+notice
+        chat_scope=policy.scope if policy and batch is None and not prepared.get('outside_stack') else None
         if chat_scope:
             profile_hash,terms=chat_scope
             if previous_profile==profile_hash and detail.get('excess_usd'):
@@ -575,7 +577,7 @@ class Engine:
                         return response
                     images, flags = result.get('images'), result.get('has_nsfw_concepts')
                     count = record.get('num_images', 1)
-                    if record['model']==SPECIAL['upscale'] and isinstance(result.get('image'),dict):
+                    if record['model'] in (SPECIAL['upscale'],SPECIAL['clarity']) and isinstance(result.get('image'),dict):
                         images=[result['image']]
                     if record['model']==SPECIAL['layers'] and isinstance(images,list) and 1<=len(images)<=11:
                         count=len(images)
@@ -626,7 +628,7 @@ class Engine:
                     if local:
                         response['local_files']=local
                         response['display_hint']='Use local_files for display. CDN links are owner-only.'
-                    if record['model']==SPECIAL['upscale']:
+                    if record['model'] in (SPECIAL['upscale'],SPECIAL['clarity']):
                         response['upscaled']=True
                     if record['model']==SPECIAL['layers']:
                         response['modality']='layers'

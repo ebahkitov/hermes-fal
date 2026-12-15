@@ -10,7 +10,7 @@ const transformed = original
   .replace(/^import React,.*from 'react'\r?\n/m, '')
   .replace(/^import \{[\s\S]*?\} from '@hermes\/plugin-sdk'\r?\n/m, '')
   .replace('export default {', 'const plugin = {')
-  + '\nglobalThis.testApi = { photoChoices, NativeControls, FalPanel, createSessionClient, createCatalogClient, quickModels, familyModels, createDraftPreview, billingView, modelSelectors, chooseModel, russianLabel, priceLabel, estimateLabel, validateValues, modelQualities, qualityLabel, qualityChoices, availableResolutions, availableRatios, availableCounts, availableFormats, imageSize, ratioLabel, resolutionLabel, FalPopover, nativeSettingsHref, FalSettingsPage, plugin };'
+  + '\nglobalThis.testApi = { RateCard, photoChoices, NativeControls, FalPanel, createSessionClient, createCatalogClient, quickModels, familyModels, createDraftPreview, billingView, modelSelectors, chooseModel, russianLabel, priceLabel, estimateLabel, validateValues, modelQualities, qualityLabel, qualityChoices, availableResolutions, availableRatios, availableCounts, availableFormats, imageSize, ratioLabel, resolutionLabel, FalPopover, nativeSettingsHref, FalSettingsPage, plugin };'
 
 function bridgeFixture() {
   const state = { session: 'chat-a', profile: 'default', connection: 'computer-a', epoch: 1, busy: {} }
@@ -775,4 +775,13 @@ test('sets separate generation, photo editing and mask support without fallback'
   assert.deepEqual(api.photoChoices(models,'economy','edit').map(m=>m.id),['b'])
   assert.deepEqual(api.photoChoices(models,'economy','mask'),[])
   assert.deepEqual(api.photoChoices(models,'pro','mask').map(m=>m.id),['c'])
+})
+
+test('specialist unit tariff is visible before expanding details', () => {
+  const tariffs={rates:{tool:[{unit_price:0.012,unit:'image',currency:'USD'}]}}
+  const card=api.RateCard({tariffs,id:'tool',special:true})
+  const visible=card.props.children.find(row=>row?.type==='span')
+  assert.match(visible.props.children.join(''),/0[.]012 USD/)
+  const missing=api.RateCard({tariffs,id:'missing',special:true})
+  assert.match(missing.props.children.find(row=>row?.type==='span').props.children.join(''),/недоступна/)
 })

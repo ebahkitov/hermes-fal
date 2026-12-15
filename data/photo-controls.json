@@ -30,6 +30,33 @@
       "type": "boolean"
     }
   },
+  "fal-ai/clarity-upscaler": {
+    "creativity": {
+      "maximum": 1,
+      "minimum": 0,
+      "type": "number"
+    },
+    "guidance_scale": {
+      "maximum": 20,
+      "minimum": 0,
+      "type": "number"
+    },
+    "num_inference_steps": {
+      "maximum": 50,
+      "minimum": 4,
+      "type": "integer"
+    },
+    "resemblance": {
+      "maximum": 1,
+      "minimum": 0,
+      "type": "number"
+    },
+    "upscale_factor": {
+      "maximum": 4,
+      "minimum": 1,
+      "type": "number"
+    }
+  },
   "fal-ai/flux-2": {
     "acceleration": {
       "enum": [
@@ -196,6 +223,30 @@
     },
     "seed": {
       "type": "integer"
+    }
+  },
+  "fal-ai/flux-lora/inpainting": {
+    "guidance_scale": {
+      "maximum": 35,
+      "minimum": 0,
+      "type": "number"
+    },
+    "num_inference_steps": {
+      "maximum": 50,
+      "minimum": 1,
+      "type": "integer"
+    },
+    "output_format": {
+      "enum": [
+        "jpeg",
+        "png"
+      ],
+      "type": "string"
+    },
+    "strength": {
+      "maximum": 1,
+      "minimum": 0.01,
+      "type": "number"
     }
   },
   "fal-ai/flux/dev": {

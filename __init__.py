@@ -309,13 +309,24 @@ def register(ctx):
         endpoint=MODEL_BY_ID.get(settings['model'],{}).get('edit_endpoint') if editing else settings['model']
         from .specialists import SPECIAL, prepare as prepare_special
         operation=args.get('operation')
+        outside=False
+        if 'one_time' in args and (not operation or args['one_time'] is not True):
+            return json.dumps(failure('invalid_one_time_request',inference_submitted=False))
         if operation is not None:
             if (not isinstance(operation,str) or operation not in SPECIAL
-                    or set(args)-{'operation','prompt','native','reference_images','pdf','pages','media'}):
+                    or set(args)-{'operation','prompt','native','reference_images','pdf','pages','media','mask_image','one_time'}):
                 return json.dumps(failure('invalid_special_operation',inference_submitted=False))
             endpoint=SPECIAL[operation]
-            if members and endpoint not in members:
-                return json.dumps(failure('outside_chat_model_set',inference_submitted=False))
+            from .specialists import one_time_available
+            outside=bool(members and endpoint not in members)
+            if outside:
+                eligible=one_time_available(group,members,preferences().sets(),endpoint)
+                if not (eligible and args.get('one_time') and request_token):
+                    return json.dumps(failure('outside_chat_model_set',one_time_available=eligible,inference_submitted=False))
+            elif args.get('one_time'):
+                return json.dumps(failure('already_in_active_set',inference_submitted=False))
+            if (operation=='inpaint') != bool(args.get('mask_image')):
+                return json.dumps(failure('invalid_special_mask',inference_submitted=False))
         saved_settings=settings
         if 'character_reference' in args and (not args.get('series_prompts') or
                 not isinstance(args['character_reference'],str) or not args['character_reference'].strip()):
@@ -378,6 +389,7 @@ def register(ctx):
             return (interactive_chat_allowed() and chat_identity() == session
                     and source(data_directory(),session)=='fal'
                     and (not grant or scope()==grant)
+                    and (not outside or one_time_available(group,members,preferences().sets(),endpoint))
                     and preferences().stack(session)==(saved_settings,group,members)
                     and (not group or preferences().effective(session)['max_estimate_usd']==ceiling))
         if group and request_token:
@@ -454,10 +466,11 @@ def register(ctx):
         if operation:
             try:
                 refs=extra.get('images',[])
-                prepared=prepare_special(operation,args.get('prompt'),refs,custom,settings['max_estimate_usd'])
+                prepared=prepare_special(operation,args.get('prompt'),refs,custom,settings['max_estimate_usd'],extra.get('mask'))
+                prepared['outside_stack']=outside
             except (TypeError,ValueError):
                 return json.dumps(failure('invalid_special_input',inference_submitted=False))
-            result=engine._submit(prepared,request_token,refs,None)
+            result=engine._submit(prepared,request_token,refs,extra.get('mask'))
         else:
             result = engine.generate(args.get('prompt'), settings=settings, request_token=request_token,
                                                    requested_resolution=args.get('requested_resolution'), **extra)
@@ -503,6 +516,16 @@ def register(ctx):
             return json.dumps(failure('missing_FAL_KEY',inference_submitted=False))
         prefs=preferences()
         saved,group,members=prefs.stack(sid)
+        if args.get('operation')=='rates':
+            if source(data_directory(),sid)!='fal':
+                return json.dumps(failure('fal_disabled_for_chat',inference_submitted=False))
+            service=catalog_service()
+            key=service.keygetter()
+            if not key:
+                return json.dumps(failure('missing_FAL_KEY',inference_submitted=False))
+            rates=unit_rates(service,key)
+            return json.dumps(dict(success=bool(rates),rates=rates,inference_submitted=False,
+                note='Provider unit tariffs, not final charges. Missing prices are unknown. Never infer a price from a threshold.'))
         if args.get('operation')=='inventory':
             from .routing import inventory
             return json.dumps(inventory(saved,group,members,prefs.sets(),prefs.limits()),ensure_ascii=False)
@@ -527,9 +550,9 @@ def register(ctx):
                                markup=model.startswith('openai/gpt-image-2.6/')),ensure_ascii=False)
     ctx.register_tool(name='fal_safe_photo',toolset='fal_safe',handler=photo,
         description='Inspect graphics models, active tools, native controls and completed results. No inference.',
-        schema={'name':'fal_safe_photo','description':'Use inventory to compare all configured price tiers and supported operations locally. Only active entries may be used. Use plan to match input requirements, capabilities for exact controls of an active model, review for completed jobs in this chat. Review is not a visual verdict.',
+        schema={'name':'fal_safe_photo','description':'Use inventory to compare all configured price tiers and supported operations locally. Use rates for live unit tariffs. Only flagged specialists may be offered outside the set with one_time and a separate cost confirmation. Use plan to match input requirements, capabilities for exact controls of an active model, review for completed jobs in this chat. Review is not a visual verdict.',
                 'parameters':{'type':'object','additionalProperties':False,'required':['operation'],
-                              'properties':{'operation':{'type':'string','enum':['inventory','capabilities','plan','review']},
+                              'properties':{'operation':{'type':'string','enum':['inventory','rates','capabilities','plan','review']},
                                             'model_id':{'type':'string','description':'Inspect controls for a model returned by plan.'},
                                             'references':{'type':'integer','minimum':0,'maximum':16,'description':'Input count per output. Use 1 for independent batch edits.'},
                                             'mask':{'type':'boolean'},'markup':{'type':'boolean'},
@@ -547,6 +570,7 @@ def register(ctx):
                     'model_id': {'type':'string','description':'Choose an active model for required controls or respect the named model. Omit for automatic selection. Never retry.'},
                     'native': {'type':'object','description':'Only explicit extra model controls from fal_safe_photo capabilities for the exact operation. Never set URLs or safety options.'},
                     'markup_image': {'type':'string','description':'Explicit transparent PNG annotation attachment for GPT Image 2.6 edits, without a mask.'},
+                    'one_time':{'type':'boolean','description':'Only true for an explicitly requested one-off specialist flagged one_time_available. Never retry. Fresh price approval required.'},
                     'operation':{'type':'string','enum':list(SPECIAL),
                         'description':'For a matching active specialist operation. No silent model changes. Omit for normal image generation or editing.'},
                     'batch_images': {'type':'array','minItems':2,'maxItems':12,
@@ -659,11 +683,25 @@ def register(ctx):
         except Exception:return False
     def with_sets(result):
         from .specialists import SPECIAL
+        from .specialists import LABELS
         result['stacks']=preferences().sets()
         result['limits']=preferences().limits()
         result['choices']=[dict(id=r['id'],label=r['display']) for r in MODEL_CATALOG]+[
-            dict(id=e,label=e,special=True) for e in SPECIAL.values()]
+            dict(id=e,label=LABELS[op],special=True) for op,e in SPECIAL.items()]
         return result
+    def unit_rates(service,key):
+        ids=set(SPECIAL.values())
+        for row in MODEL_CATALOG:
+            ids.add(row['id'])
+            if row.get('edit_endpoint'):
+                ids.add(row['edit_endpoint'])
+        # An unrated Topaz route makes FAL reject the entire price list with 404.
+        isolated=SPECIAL['upscale']
+        rates,error=service.rates(sorted(ids-{isolated}),key,isolate_missing=True)
+        if error in (None,'catalog_http_404'):
+            extra,_=service.rates([isolated],key)
+            rates.update(extra)
+        return rates
     def get_catalog(params,**kwargs):
         if params.get('rates_only') is True:
             from .specialists import SPECIAL
@@ -671,17 +709,7 @@ def register(ctx):
             key=service.keygetter()
             if not key:
                 return {'rates':{},'missing_key':True}
-            ids=set(SPECIAL.values())
-            for row in MODEL_CATALOG:
-                ids.add(row['id'])
-                if row.get('edit_endpoint'):
-                    ids.add(row['edit_endpoint'])
-            # An unrated Topaz route makes FAL reject the entire price list with 404.
-            isolated=SPECIAL['upscale']
-            rates,error=service.rates(sorted(ids-{isolated}),key,isolate_missing=True)
-            if error in (None,'catalog_http_404'):
-                extra,_=service.rates([isolated],key)
-                rates.update(extra)
+            rates=unit_rates(service,key)
             from .rate_card import card
             return {'rates':rates,'examples':card(rates,key),'edits':{r['id']:r['edit_endpoint'] for r in MODEL_CATALOG if r.get('edit_endpoint')}}
         result=catalog_service().snapshot(refresh=params.get('refresh') is True)

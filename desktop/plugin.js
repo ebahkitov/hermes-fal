@@ -561,6 +561,8 @@ function NativeControls({scope,model,disabled}) {
     h('div',{style:studioStack},
       h('select',{'aria-label':'Специализированный инструмент',disabled:busy,value:special,onChange:e=>setSpecial(e.target.value)},
         ...[['','Текущая модель'],['fal-ai/qwen-image-layered','Qwen · разделение на слои'],
+          ['fal-ai/clarity-upscaler','Clarity · увеличение с уточнением деталей'],
+          ['fal-ai/flux-lora/inpainting','FLUX · правка по маске'],
           ['fal-ai/topaz/upscale/image','Topaz · увеличение и ретушь'],
           ['fal-ai/flux-2-pro','FLUX.2 Pro'],['fal-ai/flux-2-pro/edit','FLUX.2 Pro · правка'],
           ['fal-ai/flux-2-max','FLUX.2 Max'],['fal-ai/flux-2-max/edit','FLUX.2 Max · правка'],
@@ -651,6 +653,7 @@ function RateCard({tariffs,id,special}){
   const money=n=>Number.isFinite(n)?'≈ $'+Number(n.toFixed(5)).toLocaleString('ru-RU',{maximumFractionDigits:5}):'нет оценки'
   const line=r=>r?money(r.create)+('edit' in r?' · правка '+money(r.edit):''):'недоступно'
   return h('div',{style:{fontSize:12,lineHeight:1.55,color:'var(--ui-text-secondary)'}},
+    special&&h('span',null,'Тариф · '+priceLabel(tariffs.rates?.[id])),
     !special&&h('span',null,'1K · '+(one?line(one):'нет оценки')),
     h('details',null,h('summary',{style:{cursor:'pointer',fontSize:11,color:'var(--ui-accent, #3478ce)'}},'Цены подробнее'),
       h('div',{style:{padding:10,borderRadius:10,background:'var(--ui-bg-secondary)',fontVariantNumeric:'tabular-nums'}},
@@ -675,7 +678,7 @@ function StackEditor({snapshot,disabled,onSave,tariffs=null}) {
   const update=list=>setGroups({...groups,[tier]:list})
   return h('section',{style:{...studioStack,border:'1px solid var(--ui-stroke-secondary)',borderRadius:12,padding:14}},
     h('strong',null,'Наборы моделей'),
-    h('small',null,'Оценка за одно изображение 1K. Итог зависит от запроса. Для специальных операций откройте тариф.'),
+    h('small',null,'Для моделей показана оценка за 1K, для инструментов — тариф за единицу. Итог зависит от запроса.'),
     h('div',{style:studioRow},...Object.entries(tierNames).map(([id,label])=>
       h(Button,{key:id,type:'button',size:'sm',variant:tier===id?'primary':'outline',disabled,
         'aria-pressed':tier===id,onClick:()=>{setQuery('');setTier(id)}},label+' · '+groups[id].length))),

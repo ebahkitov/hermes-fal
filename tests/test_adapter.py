@@ -379,6 +379,41 @@ class AdapterTests(unittest.TestCase):
             self.assertEqual(guard(tool_name='chat_image_generate',**params)['action'],'block')
             self.assertIsNone(guard(tool_name='read_file',**params))
 
+    def test_tier_tools_and_explicit_once(self):
+        sid='chat-authoritative'
+        rpc=self.ctx.rpcs
+        rpc['settings.set'](dict(scope='chat',stack='economy'),session_id=sid)
+        self.adapter.source(self.adapter.data_directory(),sid,'fal')
+        photo=self.ctx.tools['fal_safe_photo']['handler']
+        get=lambda:json.loads(photo({'operation':'inventory'}))
+        original=get()
+        ops=original['specialists']
+        self.assertTrue(ops['clarity']['active'])
+        self.assertTrue(ops['inpaint']['mask_required'])
+        self.assertTrue(ops['layers']['one_time_available'])
+        self.assertFalse(ops['layers']['active'])
+        args=dict(prompt='split',operation='layers',reference_images=['photo'])
+        self.assertTrue(self.generation(args)['one_time_available'])
+        with patch.object(self.adapter,'make_engine') as create,patch.object(
+                self.adapter,'prepare_references',return_value=(['image'],None)):
+            submit=create.return_value._submit
+            submit.return_value={'success':False,'error_type':'cost_consent_declined'}
+            self.assertEqual(self.generation(dict(args,one_time=True))['error_type'],'cost_consent_declined')
+            self.assertTrue(submit.call_args.args[0]['outside_stack'])
+            self.assertEqual(original,get())
+            self.assertEqual(self.generation(dict(args,operation='inpaint'))['error_type'],'invalid_special_mask')
+            self.assertEqual(submit.call_count,1)
+        self.assertEqual(self.generation(dict(args,one_time='true'))['error_type'],'invalid_one_time_request')
+
+    def test_unit_rates_without_generation(self):
+        photo=self.ctx.tools['fal_safe_photo']['handler']
+        self.assertFalse(json.loads(photo({'operation':'rates'}))['success'])
+        self.adapter.source(self.adapter.data_directory(),'chat-authoritative','fal')
+        self.discovery.rates.return_value=({'fal-ai/clarity-upscaler':[dict(unit_price=.01,unit='images',currency='USD')]},None)
+        info=json.loads(photo({'operation':'rates'}))
+        self.assertFalse(info['inference_submitted'])
+        self.assertIn('fal-ai/clarity-upscaler',info['rates'])
+
     def test_local_inventory_and_empty_selection(self):
         photo=self.ctx.tools['fal_safe_photo']['handler']
         prefs=self.adapter.Preferences
@@ -404,7 +439,7 @@ class AdapterTests(unittest.TestCase):
         self.assertIn('layers',info['specialists'])
         self.assertNotIn('publication',info['workflow'])
         operations=self.ctx.tools['fal_safe_photo']['schema']['parameters']['properties']['operation']['enum']
-        self.assertEqual(set(operations),{'inventory','capabilities','plan','review'})
+        self.assertEqual(set(operations),{'inventory','rates','capabilities','plan','review'})
         self.assertGreater(info['outputs_per_request'],0)
         self.assertEqual(set(self.ctx.tools), {'fal_safe_generate', 'fal_safe_status','fal_safe_photo','chat_image_generate'})
         self.assertEqual(set(self.ctx.hooks), {'pre_llm_call','pre_tool_call'})
@@ -422,7 +457,7 @@ class AdapterTests(unittest.TestCase):
         self.assertEqual(entry['toolset'], 'fal_safe')
         self.assertEqual(entry['requires_env'], ['FAL_KEY'])
         schema = entry['schema']['parameters']
-        self.assertEqual(set(schema['properties']), {'prompt', 'requested_resolution','reference_images','mask_image','media','batch_images','series_prompts','markup_image','native','operation','model_id','character_reference','paired_edit','scene_sources','scene_ratios','order_usd'})
+        self.assertEqual(set(schema['properties']), {'prompt', 'requested_resolution','reference_images','mask_image','media','batch_images','series_prompts','markup_image','native','operation','one_time','model_id','character_reference','paired_edit','scene_sources','scene_ratios','order_usd'})
         self.assertEqual(schema['required'], ['prompt'])
         self.assertIs(schema['additionalProperties'], False)
         self.assertEqual(schema['properties']['prompt']['maxLength'], 4000)

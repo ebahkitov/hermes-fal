@@ -90,6 +90,40 @@ class Photo(unittest.TestCase):
             self.assertEqual(r['error_type'],'submission_unknown_do_not_resubmit')
         self.assertEqual(len(self.posts()),1)
 
+    def test_new_specialists(self):
+        special=importlib.import_module(core.__package__+'.specialists')
+        for op in ('inpaint','clarity'):
+            mask='mask' if op=='inpaint' else None
+            p=special.prepare(op,'sample',['photo'],{},.03,mask)
+            self.assertEqual(p['payload']['image_url'],'photo')
+            self.assertTrue(p['payload']['enable_safety_checker'])
+            self.assertEqual(p['payload'].get('mask_url'),mask)
+            self.assertEqual(p['requires_nsfw_flags'],op=='inpaint')
+            with self.assertRaises(ValueError):
+                special.prepare(op,'sample',['photo'],{},.03,None if mask else 'mask')
+        self.assertFalse(special.one_time_available('custom',['a'],{'pro':[special.SPECIAL['layers']]},special.SPECIAL['layers']))
+
+    def test_external_tool_requires_fresh_consent(self):
+        special=importlib.import_module(core.__package__+'.specialists')
+        Budget=importlib.import_module(core.__package__+'.cost_policy').Budget
+        self.e.budget=Budget(.2,lambda:True,scope=('chat-consent','chat terms'))
+        refs=['data:image/png;base64,AA==']
+        prepared=special.prepare('layers','split',refs,{},.03)
+        prepared['outside_stack']=True
+        self.e.consent=lambda msg:self.notices.append(msg) or 'decline'
+        self.assertEqual(self.e._submit(prepared,'declined',refs,None)['error_type'],'cost_consent_declined')
+        self.assertIn('вне набора',self.notices[0])
+        self.assertEqual(self.posts(),[])
+        self.e.consent=lambda msg:self.notices.append(msg) or 'accept'
+        self.assertTrue(self.e._submit(prepared,'accept',refs,None)['success'])
+        self.assertTrue(self.e._submit(prepared,'accept',refs,None)['success'])
+        self.assertEqual(len(self.posts()),1)
+        self.assertIsNone(self.j.consent_state('photo')[0])
+        self.c.price_changed=True
+        self.c.quotes=0
+        self.assertEqual(self.e._submit(prepared,'new',refs,None)['error_type'],'price_changed_request_new_confirmation')
+        self.assertEqual(len(self.posts()),1)
+
     def test_layer_consent(self):
         special=importlib.import_module(core.__package__+'.specialists')
         refs=['data:image/png;base64,AA==']

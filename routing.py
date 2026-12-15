@@ -50,7 +50,7 @@ def plan(saved, args, members=None, group=None):
 def inventory(saved, group, members, sets, limits):
     """Describe configured tiers locally. Membership never changes the active tier."""
     from .native_photo import FIELDS
-    from .specialists import SPECIAL
+    from .specialists import SPECIAL, LABELS, one_time_available
     current = saved['model']
     active = set(members if members is not None else
                  (*PHOTO_SETS.get(MODEL_BY_ID[current].get('photo_set'), (current,)), *SPECIAL.values()))
@@ -64,11 +64,13 @@ def inventory(saved, group, members, sets, limits):
                            max_references=row.get('max_reference_images', 0))
     specialists = {}
     for op, endpoint in SPECIAL.items():
-        refs = [1,1] if op in ('layers','upscale') else (
+        refs = [1,1] if op in ('layers','upscale','clarity','inpaint') else (
             [1,4] if op.endswith('_edit') else [0,4] if op=='ideogram' else [0,0])
-        specialists[op] = dict(endpoint=endpoint, active=endpoint in active,
+        specialists[op] = dict(endpoint=endpoint, active=endpoint in active, label=LABELS[op],
+                               one_time_available=one_time_available(group,members,sets,endpoint),
+                               mask_required=op=='inpaint',
                                reference_range=refs, controls=list(FIELDS[endpoint]))
     return dict(success=True, tier=group, saved_model=current, active_limit_usd=saved['max_estimate_usd'],
                 sets=sets, thresholds_usd=limits, models=models, specialists=specialists,
                 price_checked=False, inference_submitted=False,
-                note='Thresholds are not prices. Use active entries only and capabilities for exact parameter ranges.')
+                note='Thresholds are not prices. Prefer active tools. Only flagged specialists may be requested once with fresh confirmation. Use rates for unit prices.')

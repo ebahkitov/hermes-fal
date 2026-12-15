@@ -2,6 +2,8 @@
 from .native_photo import FIELDS, validate, normalize_property
 
 SPECIAL = {
+    'clarity':'fal-ai/clarity-upscaler',
+    'inpaint':'fal-ai/flux-lora/inpainting',
     'layers':'fal-ai/qwen-image-layered',
     'upscale':'fal-ai/topaz/upscale/image',
     'flux_pro':'fal-ai/flux-2-pro',
@@ -13,6 +15,23 @@ SPECIAL = {
 }
 
 
+LABELS = {
+    'clarity':'Clarity · увеличение с уточнением деталей',
+    'inpaint':'FLUX · правка по маске',
+    'layers':'Qwen · разделение на слои',
+    'upscale':'Topaz · увеличение и ретушь',
+    'flux_pro':'FLUX.2 Pro', 'flux_pro_edit':'FLUX.2 Pro · правка',
+    'flux_max':'FLUX.2 Max', 'flux_max_edit':'FLUX.2 Max · правка',
+    'ideogram':'Ideogram · типографика', 'recraft':'Recraft · иллюстрации',
+}
+
+
+def one_time_available(group, members, sets, endpoint):
+    return bool(group in ('economy','standard','pro') and members and endpoint not in members
+                and endpoint in SPECIAL.values()
+                and any(endpoint in sets.get(t,()) for t in ('economy','standard','pro')))
+
+
 def contract(endpoint,schema):
     if endpoint not in SPECIAL.values() or schema.get('info',{}).get('title')!='Queue OpenAPI for '+endpoint:
         raise ValueError('special_endpoint_mismatch')
@@ -21,7 +40,7 @@ def contract(endpoint,schema):
         raise ValueError('contract_safety_changed')
     fields=rows[0]['properties']
     safe={}
-    for key in set(FIELDS[endpoint])|{'sync_mode','enable_safety_checker','prompt','image_url','image_urls','safety_tolerance'}:
+    for key in set(FIELDS[endpoint])|{'sync_mode','enable_safety_checker','prompt','image_url','image_urls','mask_url','safety_tolerance'}:
         if key not in fields:
             continue
         if key=='image_size':
@@ -31,7 +50,7 @@ def contract(endpoint,schema):
     return dict(required=rows[0].get('required',[]),properties=safe)
 
 
-def prepare(name,prompt,images,options,limit):
+def prepare(name,prompt,images,options,limit,mask=None):
     endpoint=SPECIAL[name]
     if not isinstance(prompt,str) or not prompt.strip() or len(prompt)>4000:
         raise ValueError('invalid_prompt')
@@ -44,11 +63,15 @@ def prepare(name,prompt,images,options,limit):
         payload['safety_tolerance']='1'
     if 'output_format' in fields:
         payload.setdefault('output_format','png')
-    if name in ('layers','upscale'):
+    if (name=='inpaint') != bool(mask):
+        raise ValueError('invalid_special_mask')
+    if name in ('layers','upscale','clarity','inpaint'):
         if len(images)!=1:
             raise ValueError('one_photo_required')
         payload['image_url']=images[0]
-        if name=='layers':
+        if name=='inpaint':
+            payload['mask_url']=mask
+        elif name=='layers':
             payload.setdefault('num_layers',4)
         else:
             payload.setdefault('upscale_factor',2)
@@ -65,5 +88,5 @@ def prepare(name,prompt,images,options,limit):
                   resolution='native',num_images=payload.get('num_images',1),
                   output_format=payload.get('output_format','provider'),max_estimate_usd=limit)
     return dict(model=endpoint,settings=settings,width=None,height=None,steps=payload.get('num_inference_steps'),
-                payload=payload,requires_nsfw_flags=name=='layers',safety_policy='enable_safety_checker_true',
+                payload=payload,requires_nsfw_flags=name in ('layers','inpaint'),safety_policy='enable_safety_checker_true',
                 native={'operation':name,**summary})

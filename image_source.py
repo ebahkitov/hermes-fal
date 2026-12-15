@@ -59,8 +59,8 @@ def guide(mode):
         return {'context':'For this explicit short video request use fal_safe_generate with media=video and prompt only. Wan 580p 16:9, 81 frames. Clarify incompatible requests. No retries. Return the video URL.'}
     return {'context':(
         'Use only fal_safe_generate for graphics. For simple prompts use automatic selection. '
-        'For specific needs inspect fal_safe_photo inventory, plan and capabilities. Select active models '
-        'and supported native controls only. Respect a named model and budget. Never switch providers. '
+        'For specific needs inspect fal_safe_photo inventory, plan and capabilities. Prefer active models '
+        'and supported controls. Compare unit tariffs via rates. Offer a flagged one-time specialist only with explicit user intent and separate approval. Respect a named model and budget. Never switch providers. '
         'Send only visual instructions, requested lettering and authorized references. '
         'The chat handles project files, writing, layout and packaging separately. '
         'Use series_prompts for independent images, scene_sources for their references and order_usd '

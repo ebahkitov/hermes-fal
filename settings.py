@@ -95,6 +95,9 @@ class Preferences:
             return {"custom":[],**json.loads(row[0])}
         groups = {k:list(v) for k,v in PHOTO_SETS.items()}
         groups['custom']=[]
+        for tier in ('economy','standard'):
+            groups[tier].extend([SPECIAL['clarity'],SPECIAL['inpaint']])
+        groups['standard'].append(SPECIAL['layers'])
         groups['pro'].extend(SPECIAL.values())
         return groups
 
@@ -166,7 +169,7 @@ class Preferences:
         sid = canonical_session(session_id)
         return {'settings': self.effective(sid), 'defaults': self.defaults(),
                 'catalog': model_catalog(), 'key_configured': bool(self.key_available()),
-                'session_id': session_id, 'version': '2.2.0',
+                'session_id': session_id, 'version': '2.3.0',
                 'recovery_warning': ('Общие настройки восстановлены из безопасного снимка. Повторите сохранение общих настроек.'
                                      if self._recovery_defaults() is not None else None),
                 'consent': 'granted' if self.journal.consent_status(sid) else 'required'}
