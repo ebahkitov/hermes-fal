@@ -3,7 +3,7 @@
 | Приложение | Скачать | Установка |
 | --- | --- | --- |
 | Hermes | [Hermes FAL 2.4.0](https://github.com/ebahkitov/hermes-fal/releases/download/v2.4.0/hermes-fal-2.4.0.zip) | Через Hermes Market из этого репозитория или из ZIP. Инструкция ниже. |
-| ChatGPT Desktop для Windows | [FAL Studio 0.1.0, предварительная версия](https://github.com/ebahkitov/hermes-fal/releases/download/chatgpt-v0.1.0/fal-studio-chatgpt-0.1.0.zip) | [Установка и ограничения](chatgpt/README.md). Требуется Python с Tk и поддержка локальных приложений. |
+| ChatGPT Desktop для Windows | [FAL Studio 0.2.0, предварительная версия](https://github.com/ebahkitov/hermes-fal/releases/download/chatgpt-v0.2.0/fal-studio-chatgpt-0.2.0.zip) | [Установка и ограничения](chatgpt/README.md). Требуется Python с Tk и поддержка локальных приложений. |
 
 Для ChatGPT скачайте именно архив FAL Studio. В корне репозитория находится плагин Hermes. У каждого получателя свой аккаунт FAL. Ключи в архивы не входят.
 
