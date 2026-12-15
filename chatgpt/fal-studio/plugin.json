@@ -1,0 +1,16 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "fal-studio",
+  "version": "0.1.0",
+  "description": "Local FAL image generation and editing with model selection, price previews and one-time confirmation on Windows.",
+  "homepage": "https://github.com/ebahkitov/hermes-fal",
+  "license": "MIT",
+  "extensions": {
+    "com.openai": {
+      "interface": {
+        "displayName": "FAL Studio",
+        "shortDescription": "Подборки моделей FAL, оценка и генерация с локальным подтверждением."
+      }
+    }
+  }
+}
