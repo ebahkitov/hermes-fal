@@ -365,10 +365,46 @@ class AdapterTests(unittest.TestCase):
             self.assertIsNone(guard(tool_name='terminal',session_id='chat-b',turn_id='1'))
         self.assertEqual(guard(tool_name='fal_safe_generate', session_id='chat-a', turn_id='1')['action'], 'block')
 
+    def test_mixed_work_keeps_host_tools_and_image_source(self):
+        params=dict(session_id='mixed',turn_id='1')
+        with patch.object(self.adapter,'chat_identity',return_value='mixed'):
+            self.adapter.source(self.adapter.data_directory(),'mixed','fal')
+            before=self.ctx.hooks['pre_llm_call']
+            guide=before(user_message='Собери презентацию и нарисуй логотип',**params)
+            self.assertIn('inventory',guide['context'])
+            request={'tools':[{'name':k} for k in ('read_file','fal_safe_generate','chat_image_generate')]}
+            tools=self.ctx.middleware['llm_request'](request,**params)['request']['tools']
+            self.assertEqual([t['name'] for t in tools],['read_file','fal_safe_generate'])
+            guard=self.ctx.hooks['pre_tool_call']
+            self.assertEqual(guard(tool_name='chat_image_generate',**params)['action'],'block')
+            self.assertIsNone(guard(tool_name='read_file',**params))
+
+    def test_local_inventory_and_empty_selection(self):
+        photo=self.ctx.tools['fal_safe_photo']['handler']
+        prefs=self.adapter.Preferences
+        with patch.object(prefs,'stack',return_value=({'model':'fal-ai/flux/schnell','max_estimate_usd':.03},'custom',[])):
+            info=json.loads(photo({'operation':'inventory'}))
+            self.assertFalse(info['inference_submitted'])
+            self.assertFalse(info['price_checked'])
+            self.assertEqual(set(info['sets']),{'economy','standard','pro','custom'})
+            self.assertFalse(any(m['active'] for m in info['models'].values()))
+            self.assertFalse(any(m['active'] for m in info['specialists'].values()))
+            self.assertEqual(json.loads(photo({'operation':'capabilities'}))['error_type'],'empty_chat_model_set')
+            self.assertEqual(self.generation({'prompt':'test','operation':'layers'})['error_type'],'fal_disabled_for_chat')
+            self.adapter.source(self.adapter.data_directory(),'chat-authoritative','fal')
+            self.assertEqual(self.generation({'prompt':'test','operation':'layers'})['error_type'],'empty_chat_model_set')
+        with patch.object(prefs,'stack',return_value=({'model':'fal-ai/flux/schnell','max_estimate_usd':.03},'custom',['fal-ai/flux/schnell','fal-ai/qwen-image-layered'])):
+            info=json.loads(photo({'operation':'inventory'}))
+            self.assertEqual([k for k,m in info['models'].items() if m['active']],['fal-ai/flux/schnell'])
+            self.assertEqual([k for k,m in info['specialists'].items() if m['active']],['layers'])
+            self.assertEqual(info['specialists']['layers']['reference_range'],[1,1])
+
     def test_native_registration_and_bounded_request_schema(self):
         info=json.loads(self.ctx.tools['fal_safe_photo']['handler']({'operation':'capabilities'}))
         self.assertIn('layers',info['specialists'])
-        self.assertIn('pages',info['workflow']['publication'])
+        self.assertNotIn('publication',info['workflow'])
+        operations=self.ctx.tools['fal_safe_photo']['schema']['parameters']['properties']['operation']['enum']
+        self.assertEqual(set(operations),{'inventory','capabilities','plan','review'})
         self.assertGreater(info['outputs_per_request'],0)
         self.assertEqual(set(self.ctx.tools), {'fal_safe_generate', 'fal_safe_status','fal_safe_photo','chat_image_generate'})
         self.assertEqual(set(self.ctx.hooks), {'pre_llm_call','pre_tool_call'})
@@ -386,7 +422,7 @@ class AdapterTests(unittest.TestCase):
         self.assertEqual(entry['toolset'], 'fal_safe')
         self.assertEqual(entry['requires_env'], ['FAL_KEY'])
         schema = entry['schema']['parameters']
-        self.assertEqual(set(schema['properties']), {'prompt', 'requested_resolution','reference_images','mask_image','media','batch_images','series_prompts','pdf','markup_image','native','pages','operation','model_id','character_reference','paired_edit','book','scene_sources','scene_ratios','order_usd'})
+        self.assertEqual(set(schema['properties']), {'prompt', 'requested_resolution','reference_images','mask_image','media','batch_images','series_prompts','markup_image','native','operation','model_id','character_reference','paired_edit','scene_sources','scene_ratios','order_usd'})
         self.assertEqual(schema['required'], ['prompt'])
         self.assertIs(schema['additionalProperties'], False)
         self.assertEqual(schema['properties']['prompt']['maxLength'], 4000)

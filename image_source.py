@@ -12,7 +12,7 @@ def image_request(text):
     if re.search(r'(?m)^\s*карточка товара\s*[:—-]\s*(?:заголовок|подзаголовок|стиль|фон|дизайн|референс)',s):return True
     if re.search(r'\b(?:поменяй|замени|переставь|измени|обработай|отретушируй|отредактируй|перекрась|убери|удали|увеличь|вырежи|раздели|edit|retouch|swap|replace|remove|upscale)\b.{0,100}\b(?:лиц[аоеу]?|фон(?:а|ом|е|ы|у)?|фото\w*|изображ\w*|картин\w*|сним\w*|сло[ия]|faces?|background|photos?|images?)\b',s,re.S):
         return True
-    return bool(re.search(r'нарисуй|проиллюстрируй|(?:сказк|журнал|книг).{0,70}иллюстрац|сгенерируй.{0,90}(карт|изобр|фото|макет|облож|баннер|постер|иллюстрац|логотип)|(?:сделай|создай|подготовь|оформи).{0,70}(фотосес|карточк.{0,35}(товар|озон|ozon)|картинк|изображени|фото|обложк|постер|баннер|иллюстрац|логотип)|(?:generate|create|draw|render).{0,60}(image|photo|picture|poster|illustration|product card)',s,re.S))
+    return bool(re.search(r'нарисуй|проиллюстрируй|(?:напиши|подготовь|создай|сделай).{0,70}с иллюстрац|сгенерируй.{0,90}(карт|изобр|фото|макет|облож|баннер|постер|иллюстрац|логотип)|(?:сделай|создай|подготовь|оформи).{0,70}(фотосес|карточк.{0,35}(товар|озон|ozon)|картинк|изображени|фото|обложк|постер|баннер|иллюстрац|логотип)|(?:generate|create|draw|render).{0,60}(image|photo|picture|poster|illustration|product card)',s,re.S))
 
 def image_intent(text,history):
     if not isinstance(text,str):
@@ -57,13 +57,16 @@ def guide(mode):
         return {'context':'Use fal_safe_generate ONCE with paired_edit=true and the two original reference_images in the original order. Write one symmetric instruction to apply the second face to the first photo while preserving background, lighting and pose. The tool automatically reverses the order for the second output. No model_id, no clarify, no extra calls. Display both separate results and price_summary. If incomplete, report how many succeeded and stop.'}
     if mode=='video':
         return {'context':'For this explicit short video request use fal_safe_generate with media=video and prompt only. Wan 580p 16:9, 81 frames. Clarify incompatible requests. No retries. Return the video URL.'}
-    tool='chat_image_generate' if mode=='chat' else 'fal_safe_generate'
-    planning = ('For a series with one user-provided character image, pass character_reference and plan for one input. For quality review call fal_safe_photo review with ordered jobs, then vision_analyze. For ordinary edits call fal_safe_generate directly with attachments. Automatic matching and price checks are included. '
-                'Omit model_id unless explicitly named. Never retry on cancellation. '
-                'Respect named models. Never substitute a named model or retry. For specialist operations use capabilities instead. '
-                'For publication or requested quality review use vision_analyze if available on the returned images. '
-                'Report any defects, ask before paid corrections. Never claim unperformed review. ') if mode=='fal' else ''
-    return {'context':planning+f'For illustrated publications, stories, articles or picture books, use FAL when selected, write title and narrative copy per image in pages and deliver one composed PDF by default. For print books when FAL is enabled use one fal_safe_generate with book (title, characters, style, back, activity), set book.budget_usd for an explicit spending limit on that book, common prompt, series_prompts and matching pages. Each series_prompts entry goes to ONE independent image call. Start each with visual subject and fixed appearance, then specific action, setting, composition. For FLUX Schnell write concise English visual descriptions in prompt and series_prompts, never mention counts, chapters, budget, page layout or approval in visual prompts. Keep pages and book copy in user language. Return block, cover, ZIP and revision. Keep prose separate from artwork prompts. For existing jobs use fal_safe_photo without regeneration. Image creation request. Use only {tool} for the image. If deferred, use tool_search and tool_describe for {tool}, then tool_call with one entry per call for the appropriate tool. For standalone artwork only, include requested typography verbatim in the image prompt. Pass user-supplied reference attachments when applicable. Never use Python, SVG, HTML, shell, delegation or another model to create or typeset this image. If unavailable, explain and stop. No automatic retries.'}
+    return {'context':(
+        'Use only fal_safe_generate for graphics. For simple prompts use automatic selection. '
+        'For specific needs inspect fal_safe_photo inventory, plan and capabilities. Select active models '
+        'and supported native controls only. Respect a named model and budget. Never switch providers. '
+        'Send only visual instructions, requested lettering and authorized references. '
+        'The chat handles project files, writing, layout and packaging separately. '
+        'Use series_prompts for independent images, scene_sources for their references and order_usd '
+        'for the remaining authorized series limit. Return results and price_summary. '
+        'No retries. Use fal_safe_status for pending jobs. Never claim unperformed review.')}
+
 
 def choose(lookup, count, preferred):
     """Only the current conversation provider. No registry enumeration."""

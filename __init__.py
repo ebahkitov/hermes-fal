@@ -148,6 +148,12 @@ def register(ctx):
             return {'context':'FAL video is off. No paid fallback.'}
         if mode=='fal':
             mode=('video' if video else 'pair' if intent=='pair' else 'fal') if key_available() else 'missing'
+        # A mixed deliverable still needs the host's document tools. Normal
+        # per-chat image filtering and the execution guard remain active.
+        if mode=='fal' and re.search(
+                r'(?i)\b(?:сверстай|упакуй|(?:напиши|собери|подготовь)\s+(?:текст|документ|статью|презентацию|архив|отчёт|pdf)|(?:write|assemble|package)\s+(?:a |the )?(?:document|report|presentation|pdf))\b',
+                user_message):
+            return policy(mode)
         cache(turns,ident,mode)
         return policy(mode)
 
@@ -270,6 +276,8 @@ def register(ctx):
             if set(args) - {'prompt', 'media'}:
                 return json.dumps(failure('video_text_only', inference_submitted=False))
             return report(make_engine(session).video(args.get('prompt'), settings['max_estimate_usd'], request_token))
+        if members == []:
+            return json.dumps(failure('empty_chat_model_set',inference_submitted=False))
         if args.get('media', 'image') != 'image':
             return json.dumps(failure('invalid_media', inference_submitted=False))
         from .catalog import MODEL_BY_ID
@@ -466,20 +474,7 @@ def register(ctx):
         return report(result)
 
     from .specialists import SPECIAL
-    pages_schema={'type':'array','minItems':1,'maxItems':48,
-        'description':'For illustrated material, stories and editorial layouts always compose matching text in the user language. One object per output in order. Automatically creates ONE typeset PDF. No mode selection.',
-        'items':{'type':'object','additionalProperties':False,'properties':{
-            'title':{'type':'string','maxLength':110},'text':{'type':'string','maxLength':1400}}}}
-    book_schema={'type':'object','additionalProperties':False,'properties':{
-        'title':{'type':'string','maxLength':90},'style':{'type':'string','maxLength':2000},
-        'characters':{'type':'string','maxLength':2000},'back':{'type':'string','maxLength':500},
-        'activity':{'type':'string','maxLength':250},
-        'budget_usd':{'type':'number','exclusiveMinimum':0,'maximum':10000,'description':'Always include when the user gives a total budget for this book. Confirm only this order. No new chat grant.'},
-        'trim_mm':{'type':'array','minItems':2,'maxItems':2,'items':{'type':'integer'},'description':'Trim width and height in millimetres, e.g. [135,200].'},
-        'full_art':{'type':'boolean','description':'Fill portrait pages and split landscape artwork across facing pages starting on an even page. Check crop, fold and effective ppi.'},
-        'spine_mm':{'type':'number','minimum':0,'maximum':60},
-        'wrap_mm':{'type':'number','minimum':0,'maximum':30}},
-        'description':'For print books include title, character and style notes, back blurb and optional activity. Only set binding sizes when provided. Outputs A5 block, cover PDF and ZIP.'}
+    # Existing integrations can still recover older exports. Keep them out of model discovery.
     def book_result(args,sid):
         from .books import publish,sheets
         try:
@@ -506,7 +501,13 @@ def register(ctx):
             return json.dumps(failure('fal_disabled_for_chat',inference_submitted=False))
         if args.get('operation')=='plan' and not key_available():
             return json.dumps(failure('missing_FAL_KEY',inference_submitted=False))
-        saved,group,members=preferences().stack(sid)
+        prefs=preferences()
+        saved,group,members=prefs.stack(sid)
+        if args.get('operation')=='inventory':
+            from .routing import inventory
+            return json.dumps(inventory(saved,group,members,prefs.sets(),prefs.limits()),ensure_ascii=False)
+        if members == []:
+            return json.dumps(failure('empty_chat_model_set',inference_submitted=False))
         if args.get('operation')=='plan':
             return json.dumps(plan(saved,args,members,group),ensure_ascii=False)
         try:
@@ -518,7 +519,6 @@ def register(ctx):
         return json.dumps(dict(outputs_per_request=saved.get('num_images',1),
                                workflow={'series':'series_prompts: 2-12 scenes plus common prompt',
                                          'batch':'batch_images: 2-12 user attachments plus common prompt',
-                                         'publication':'pages: one title and text per output. Reuse jobs for text revisions.',
                                          'layers':'Qwen: one image to separate layer images, not PSD',
                                          'upscale':'Topaz: one image to enlarged image'},
                                specialists={name:FIELDS[e] for name,e in SPECIAL.items() if not members or e in members},model=model,generation=FIELDS.get(model,{}),
@@ -526,13 +526,10 @@ def register(ctx):
                                max_references=row.get('max_reference_images',0),
                                markup=model.startswith('openai/gpt-image-2.6/')),ensure_ascii=False)
     ctx.register_tool(name='fal_safe_photo',toolset='fal_safe',handler=photo,
-        description='Read active model controls or assemble one PDF from existing images without inference.',
-        schema={'name':'fal_safe_photo','description':'For coloring supply finished line-art jobs for an A5 PDF. For stickers supply up to eight transparent cutouts for an A5 contour SVG. For print books use book with ordered jobs, book.title and pages. inspect_book reads revision. To update pass book operation with revision and changes by scene number only. Use plan to find compatible models within the saved set. Use capabilities before native controls. For review or PDF pass ordered job IDs from this chat. Review returns images for vision_analyze, not a visual verdict. Replace only the rejected job ID to reassemble a PDF. No generation.',
+        description='Inspect graphics models, active tools, native controls and completed results. No inference.',
+        schema={'name':'fal_safe_photo','description':'Use inventory to compare all configured price tiers and supported operations locally. Only active entries may be used. Use plan to match input requirements, capabilities for exact controls of an active model, review for completed jobs in this chat. Review is not a visual verdict.',
                 'parameters':{'type':'object','additionalProperties':False,'required':['operation'],
-                              'properties':{'pages':pages_schema,'operation':{'type':'string','enum':['capabilities','pdf','plan','review','book','inspect_book','coloring','stickers']},
-                                            'revision':{'type':'string'},'book':book_schema,
-                                            'changes':{'type':'array','maxItems':48,'items':{'type':'object','required':['scene'],'additionalProperties':False,
-                                            'properties':{'scene':{'type':'integer','minimum':1},'title':{'type':'string'},'text':{'type':'string'},'job':{'type':'string'}}}},
+                              'properties':{'operation':{'type':'string','enum':['inventory','capabilities','plan','review']},
                                             'model_id':{'type':'string','description':'Inspect controls for a model returned by plan.'},
                                             'references':{'type':'integer','minimum':0,'maximum':16,'description':'Input count per output. Use 1 for independent batch edits.'},
                                             'mask':{'type':'boolean'},'markup':{'type':'boolean'},
@@ -542,28 +539,26 @@ def register(ctx):
     ctx.register_tool(name='fal_safe_generate', toolset='fal_safe', handler=generate, requires_env=['FAL_KEY'],
         description='Create a short Wan video from text or FAL images using saved chat settings, mandatory safety and chat cost consent.', emoji='🎨',
         schema={'name': 'fal_safe_generate',
-                'description': 'For explicit video requests use media=video with prompt only. Otherwise generate or edit images using saved FAL settings for THIS chat. Include reference_images ONLY from images explicitly attached/identified by the user for this request. Safety always ON. The plugin handles spending consent in this chat. No separate clarification about price or switching stacks. Use paired_edit=true for a two-way swap. No hidden retries: use fal_safe_status. Use fal_safe_photo capabilities for controls. For illustrated stories and publications always supply pages and return one PDF unless requested otherwise. Display images without technical captions.',
+                'description': 'For explicit video requests use media=video with prompt only. Otherwise generate or edit images using saved FAL settings for THIS chat. Include reference_images ONLY from images explicitly attached/identified by the user for this request. Safety always ON. The plugin handles spending consent in this chat. No separate clarification about price or switching stacks. Use paired_edit=true for a two-way swap. No hidden retries: use fal_safe_status. Use fal_safe_photo capabilities for controls. Use inventory to select active tools for the task. Send only visual instructions. Display images without technical captions.',
                 'parameters': {'type': 'object', 'properties': {
                     'prompt': {'type': 'string', 'minLength': 1, 'maxLength': 4000},
                     'media': {'type':'string','enum':['image','video'],
                               'description':'Default image. Only for explicit text-to-video requests use video (Wan, 580p, 16:9, 81 frames, prompt only).'},
-                    'model_id': {'type':'string','description':'Only specify model_id when explicitly named by the user. Otherwise omit it for automatic compatible price selection. Never retry.'},
+                    'model_id': {'type':'string','description':'Choose an active model for required controls or respect the named model. Omit for automatic selection. Never retry.'},
                     'native': {'type':'object','description':'Only explicit extra model controls from fal_safe_photo capabilities for the exact operation. Never set URLs or safety options.'},
                     'markup_image': {'type':'string','description':'Explicit transparent PNG annotation attachment for GPT Image 2.6 edits, without a mask.'},
                     'operation':{'type':'string','enum':list(SPECIAL),
-                        'description':'Only for explicitly requested specialist operations. No silent model changes. Omit for normal image generation or editing.'},
-                    'pages':pages_schema,'book':book_schema,
-                    'pdf': {'type':'boolean','description':'If requested, also return all static images together in one local PDF, in order.'},
+                        'description':'For a matching active specialist operation. No silent model changes. Omit for normal image generation or editing.'},
                     'batch_images': {'type':'array','minItems':2,'maxItems':12,
                         'items':{'type':'string','maxLength':4096},
                         'description':'Only for explicit batch edits. Apply prompt separately to each user attachment, one output each. No mask or other references.'},
-                    'order_usd':{'type':'number','description':'One-time total planning limit for illustration series without book. No reusable permission.'},
+                    'order_usd':{'type':'number','description':'One-time total planning limit for image series. No reusable permission.'},
                     'scene_sources':{'type':'array','description':'One list of source attachments per series prompt in order. Repeat the same photos of recurring characters. Maximum 16 distinct inputs, respect model limits.','maxItems':12,'items':{'type':'array','minItems':1,'maxItems':16,'items':{'type':'string'}}},
                     'scene_ratios':{'type':'array','description':'One orientation per scene, in order.','maxItems':12,'items':{'type':'string','enum':['portrait','landscape','square']}},
                     'character_reference':{'type':'string','description':'One explicit user attachment reused as a visual reference for every scene in series_prompts.'},
                     'series_prompts': {'type':'array','minItems':2,'maxItems':12,
                         'items':{'type':'string','maxLength':4000},
-                        'description':'Only for explicit illustration series. Separate subjects sharing prompt as the style. Optional shared character_reference.'},
+                        'description':'For image series. Separate subjects sharing prompt as the style. Optional shared character_reference.'},
                     'requested_resolution': {'type': 'integer', 'minimum': 512, 'maximum': 16384,
                         'description': 'Size ONLY when explicitly requested (8K=8192; Nano uses native pixel-area tiers). Never omit or shrink to fit settings. Unsupported sizes stop without payment.'},
                     'paired_edit':{'type':'boolean','description':'For reciprocal edits like swapping faces use true with two original reference_images in one call. Returns two separate photos. Do not send a second call.'},
