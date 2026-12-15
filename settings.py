@@ -91,9 +91,14 @@ class Preferences:
         from .specialists import SPECIAL
         with self.connect() as db:
             row = db.execute('SELECT value FROM stacks WHERE id=1').fetchone()
-        if row:
-            return {"custom":[],**json.loads(row[0])}
         groups = {k:list(v) for k,v in PHOTO_SETS.items()}
+        if row:
+            stored=json.loads(row[0])
+            # Only pre-custom profiles that exactly match the old factory order.
+            legacy={**groups,'pro':groups['pro']+[SPECIAL[k] for k in (
+                'layers','upscale','flux_pro','flux_pro_edit','flux_max','flux_max_edit','ideogram','recraft')]}
+            if stored!=legacy:
+                return {"custom":[],**stored}
         groups['custom']=[]
         for tier in ('economy','standard'):
             groups[tier].extend([SPECIAL['clarity'],SPECIAL['inpaint']])

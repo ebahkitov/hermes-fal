@@ -379,6 +379,24 @@ class AdapterTests(unittest.TestCase):
             self.assertEqual(guard(tool_name='chat_image_generate',**params)['action'],'block')
             self.assertIsNone(guard(tool_name='read_file',**params))
 
+    def test_legacy_defaults_and_manual_edits(self):
+        prefs=self.adapter.Preferences(self.adapter.data_directory(),self.ctx,
+            self.adapter.Journal(self.adapter.data_directory()),self.adapter.key_available)
+        fresh=prefs.sets()
+        legacy={k:[i for i in v if i not in ('fal-ai/clarity-upscaler','fal-ai/flux-lora/inpainting')
+                  and not (k=='standard' and i=='fal-ai/qwen-image-layered')]
+                for k,v in fresh.items() if k!='custom'}
+        def store(value):
+            with prefs.connect() as db:
+                db.execute('INSERT OR REPLACE INTO stacks VALUES (1,?)',(json.dumps(value),))
+        store(legacy)
+        self.assertEqual(prefs.sets(),fresh)
+        store(dict(legacy,custom=[]))
+        self.assertEqual(prefs.sets(),dict(legacy,custom=[]))
+        legacy['economy'].reverse()
+        store(legacy)
+        self.assertEqual(prefs.sets(),dict(legacy,custom=[]))
+
     def test_tier_tools_and_explicit_once(self):
         sid='chat-authoritative'
         rpc=self.ctx.rpcs
